@@ -22,7 +22,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function bundleApp() {
   const result = await build({
-    entryPoints: [path.join(ROOT, 'js/app.js')],
+    entryPoints: [path.join(ROOT, 'app', 'js', 'app.js')],
     bundle: true,
     write: false,
     format: 'iife',
@@ -34,7 +34,7 @@ async function bundleApp() {
 }
 
 function createDom(bundle, errors) {
-  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+  const html = fs.readFileSync(path.join(ROOT, 'app', 'index.html'), 'utf8')
     .replace(/<script type="module"[^>]*><\/script>/, '');
 
   const virtualConsole = new VirtualConsole();
@@ -42,7 +42,7 @@ function createDom(bundle, errors) {
   virtualConsole.on('error', (...args) => errors.push(`console.error: ${args.join(' ')}`));
 
   const dom = new JSDOM(html, {
-    url: 'http://localhost:8080/',
+    url: 'http://localhost:8080/app/',
     runScripts: 'outside-only',
     pretendToBeVisual: true,
     virtualConsole,

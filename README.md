@@ -4,7 +4,7 @@ A private, offline-first, all-in-one productivity suite built with plain HTML, C
 
 Designed and developed by **Shan Khalam**.
 
-![Taskio](assets/icons/icon-192.png)
+![Taskio](app/assets/icons/icon-192.png)
 
 ## What is inside
 
@@ -27,12 +27,13 @@ Every visible control is wired up. There are no placeholder screens.
 
 ## Quick start (web)
 
-Taskio uses native ES modules, so it must be served over HTTP. Opening `index.html` from the filesystem will not work.
+Taskio uses native ES modules, so it must be served over HTTP. Opening `app/index.html` from the filesystem will not work.
 
 ```bash
 # from the project root
 python3 -m http.server 8080
-# open http://localhost:8080
+# website: http://localhost:8080/
+# web app: http://localhost:8080/app/
 ```
 
 Or use any static server:
@@ -45,13 +46,16 @@ The first launch seeds two accounts, two task lists, a Kanban board and a welcom
 
 ### Install as an app (PWA)
 
-Serve over HTTPS (or `localhost`), open Taskio in a Chromium-based browser, and use **Install app** in the address bar or in **Settings → About Taskio**. A service worker caches the app shell so it keeps working offline. Your data is already local and is not cached by the service worker.
+Serve over HTTPS (or `localhost`), open Taskio at `/app/` in a Chromium-based browser, and use **Install app** in the address bar or in **Settings → About Taskio**. A service worker caches the app shell so it keeps working offline. Your data is already local and is not cached by the service worker.
 
 ### Website and GitHub Pages
 
-`website.html` is a standalone download page: one file, inline CSS and JavaScript, no build step. It describes the app, the modules and the privacy model, and its buttons link to the latest GitHub release assets.
+The repository root is the public site. `index.html` is a standalone download page: one file, inline CSS and JavaScript, no build step. It describes the app, the modules and the privacy model, and its buttons link to the latest GitHub release assets. The installable web app lives in `app/`.
 
-The included `pages.yml` workflow publishes that page at the project root and the installable web app under `/app/`. Open **Settings → Pages**, set the source to **GitHub Actions**, and push to `main`:
+That layout works with either GitHub Pages mode:
+
+- **Deploy from a branch** → `main` / `(root)`: the website is served at `/` and the app at `/app/`.
+- **GitHub Actions**: the included `pages.yml` workflow stages the same layout.
 
 - Website: `https://<user>.github.io/<repo>/`
 - Web app: `https://<user>.github.io/<repo>/app/`
@@ -63,7 +67,7 @@ npm run stage:site     # writes _site/
 npm run preview:site   # stages and serves http://localhost:8080
 ```
 
-You can also deploy manually by copying `index.html`, `manifest.webmanifest`, `sw.js`, `css/`, `js/` and `assets/` to any static host. The app uses relative paths, so it works from a subpath.
+You can also deploy manually by copying `index.html`, `sw.js` (legacy worker cleanup) and `app/` to any static host. The app uses relative paths, so it works from a subpath.
 
 ## Desktop app (Electron + SQLite)
 
@@ -112,31 +116,34 @@ Native module prerequisites for `better-sqlite3`: Python 3, `make` and a C++ too
 
 ```text
 Taskio/
-├── index.html                 App shell
-├── website.html               Standalone download page (inline CSS/JS)
-├── manifest.webmanifest       PWA manifest
-├── sw.js                      Offline service worker
-├── css/
-│   ├── base.css               Tokens, reset, typography, boot splash
-│   ├── layout.css             Sidebar, topbar, responsive layout, preferences
-│   ├── components.css         Buttons, cards, modals, menus, forms, toasts
-│   ├── modules.css            Module-specific layouts
-│   └── print.css              Print-only rules and paper sizes
-├── js/
-│   ├── app.js                 Bootstrap, shell wiring, shortcuts, PWA
-│   ├── core/
-│   │   ├── utils.js           Dates, money, strings, HTML sanitising, helpers
-│   │   ├── crypto.js          PBKDF2 + AES-GCM, password generation/strength
-│   │   ├── db.js              IndexedDB/SQLite adapters and schema
-│   │   ├── store.js           In-memory cache, settings, events, first-run seed
-│   │   ├── ui.js              Modals, toasts, forms, confirmations, badges
-│   │   ├── router.js          Hash router with cleanup and query parsing
-│   │   ├── theme.js           Theme and accent handling
-│   │   ├── icons.js           Inline SVG icon set
-│   │   ├── charts.js          Dependency-free SVG charts
-│   │   ├── search.js          Command palette and secure search providers
-│   │   └── backup.js          JSON/encrypted backup, restore, storage summary
-│   └── modules/               One file per module
+├── index.html                 Download website (inline CSS/JS)
+├── sw.js                      Legacy root-worker cleanup
+├── app/                       Installable web app + Electron renderer
+│   ├── index.html             App shell
+│   ├── manifest.webmanifest   PWA manifest
+│   ├── sw.js                  Offline service worker
+│   ├── css/
+│   │   ├── base.css           Tokens, reset, typography, boot splash
+│   │   ├── layout.css         Sidebar, topbar, responsive layout, preferences
+│   │   ├── components.css     Buttons, cards, modals, menus, forms, toasts
+│   │   ├── modules.css        Module-specific layouts
+│   │   └── print.css          Print-only rules and paper sizes
+│   ├── js/
+│   │   ├── app.js             Bootstrap, shell wiring, shortcuts, PWA
+│   │   ├── core/
+│   │   │   ├── utils.js       Dates, money, strings, HTML sanitising, helpers
+│   │   │   ├── crypto.js      PBKDF2 + AES-GCM, password generation/strength
+│   │   │   ├── db.js          IndexedDB/SQLite adapters and schema
+│   │   │   ├── store.js       In-memory cache, settings, events, first-run seed
+│   │   │   ├── ui.js          Modals, toasts, forms, confirmations, badges
+│   │   │   ├── router.js      Hash router with cleanup and query parsing
+│   │   │   ├── theme.js       Theme and accent handling
+│   │   │   ├── icons.js       Inline SVG icon set
+│   │   │   ├── charts.js      Dependency-free SVG charts
+│   │   │   ├── search.js      Command palette and secure search providers
+│   │   │   └── backup.js      JSON/encrypted backup, restore, storage summary
+│   │   └── modules/           One file per module
+│   └── assets/icons/          SVG and PNG app icons
 ├── electron/
 │   ├── main.js                Window, app:// protocol, SQLite IPC, menu
 │   └── preload.js             contextBridge database API
@@ -150,7 +157,6 @@ Taskio/
 │   ├── ci.yml                 Tests and syntax checks
 │   ├── pages.yml              Website and web app deployment
 │   └── release.yml            Native installers and GitHub Releases
-├── assets/icons/              SVG and PNG app icons
 ├── build/icon.png             Installer icon
 ├── tests/                     Crypto, site and headless smoke tests
 └── docs/                      Architecture, schema, security, build, testing

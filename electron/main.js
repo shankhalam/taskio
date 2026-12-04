@@ -13,7 +13,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 
-const APP_ROOT = path.join(__dirname, '..');
+const APP_ROOT = path.join(__dirname, '..', 'app');
 const SCHEME = 'app';
 const HOST = 'taskio';
 

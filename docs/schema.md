@@ -208,7 +208,7 @@ Keys and defaults:
 
 ## IndexedDB
 
-Database name: `taskio`, version `1`. Each store above is an object store. Indexes are declared in `js/core/db.js`:
+Database name: `taskio`, version `1`. Each store above is an object store. Indexes are declared in `app/js/core/db.js`:
 
 - `actions`: `status`, `due`, `updatedAt`
 - `expenses`: `date`, `type`, `category`, `accountId`

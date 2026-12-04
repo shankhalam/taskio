@@ -18,13 +18,20 @@ Requirements:
 
 ### Website and GitHub Pages
 
-`website.html` is the public download page. It is fully standalone: styles, icons and script are inline, and there is no build step. Download buttons point at GitHub release assets and use the GitHub API to pick the current release version, file sizes and exact URLs; if the API is unavailable they fall back to the latest release page.
+`index.html` is the public download page. It is fully standalone: styles, icons and script are inline, and there is no build step. Download buttons point at GitHub release assets and use the GitHub API to pick the current release version, file sizes and exact URLs; if the API is unavailable they fall back to the latest release page.
 
-`.github/workflows/pages.yml` runs `scripts/stage-site.sh` on every push to `main` (or `master`) and deploys the result with GitHub's official Pages actions:
+The repository is already laid out as a deployable site:
 
-- `_site/index.html` — the download page.
-- `_site/app/` — the installable web app, with `manifest.webmanifest`, `sw.js`, `css/`, `js/` and `assets/`.
-- `_site/assets/` — shared icons for the landing page.
+- `index.html` — the download page at `/`.
+- `app/` — the installable web app at `/app/`, with `manifest.webmanifest`, `sw.js`, `css/`, `js/` and `assets/`.
+- `sw.js` — a one-time cleanup worker for browsers that installed the old root-scoped app.
+
+Either GitHub Pages mode works:
+
+- **Deploy from a branch** → `main` / `(root)`: no workflow needed; the layout above is served directly.
+- **GitHub Actions**: `.github/workflows/pages.yml` runs `scripts/stage-site.sh` on every push to `main` (or `master`) and deploys the same layout.
+
+To deploy with Actions:
 
 1. Push the repository to GitHub.
 2. Open **Settings → Pages**.
@@ -38,7 +45,7 @@ Stage the same layout locally with `npm run stage:site`, or stage and serve it w
 
 ### Cache updates
 
-When you change app files, bump `VERSION` in `sw.js`. The new worker installs, caches the new shell and shows a “new version is ready” toast. Old `taskio-*` caches are deleted on activation.
+When you change app files, bump `VERSION` in `app/sw.js`. The new worker installs, caches the new shell and shows a “new version is ready” toast. Old `taskio-*` caches are deleted on activation.
 
 ## Desktop prerequisites
 
@@ -206,14 +213,14 @@ For public distribution, build and notarise on macOS with the signing secrets be
 `.github/workflows/ci.yml` runs on pushes and pull requests:
 
 - installs dependencies without running native/Electron postinstall scripts
-- syntax-checks every file in `js/` and `electron/`
+- syntax-checks every file in `app/js/` and `electron/`
 - runs `npm test` (crypto and full-application smoke tests)
 
 ## Publishing a release
 
 `.github/workflows/release.yml` builds installers on native runners and attaches them to a GitHub Release.
 
-1. Bump `version` in `package.json` and `VERSION` in `sw.js`.
+1. Bump `version` in `package.json` and `VERSION` in `app/sw.js`.
 2. Commit the change.
 3. Tag and push:
 
@@ -248,7 +255,7 @@ Build signed/notarised macOS artifacts on macOS. An ad-hoc, unnotarised `.dmg` c
 
 - `main` process: `electron/main.js`
 - Preload bridge: `electron/preload.js`
-- Renderer: the same `index.html`, `css/` and `js/` used by the web app
+- Renderer: the same `app/index.html`, `app/css/` and `app/js/` used by the web app
 - Renderer URL: `app://taskio/index.html`
 - Database: one SQLite table, `records(store, id, data, updated_at)`
 
@@ -262,7 +269,7 @@ The renderer is sandboxed with context isolation. Do not enable `nodeIntegration
 | `better-sqlite3` ABI error | Re-run `npm install` or `npx electron-rebuild -f -w better-sqlite3`. |
 | `ERR_FILE_NOT_FOUND` for modules | The web app must be served over HTTP, not opened via `file://`. |
 | Vault will not unlock | The master password is case-sensitive and cannot be recovered. Restore an older backup only if you know its master password. |
-| Service worker serves stale files | Bump `VERSION` in `sw.js`, reload twice, or unregister the worker in DevTools. |
+| Service worker serves stale files | Bump `VERSION` in `app/sw.js`, reload twice, or unregister the worker in DevTools. |
 | Installer build fails on Linux | Install `rpm`/`fakeroot`/`dpkg` tooling as prompted by electron-builder, or use `npm run pack:linux && npm run dist:deb` to build the `.deb` without `fpm`. For Windows, run `./scripts/build-win.sh`. |
 | Windows build fails with `wine is required` | Do not run `electron-builder --win` directly on Linux. `scripts/build-win.sh` packages with `signAndEditExecutable=false` and compiles NSIS with the bundled `makensis` instead. |
 | Windows app crashes on first database access | The payload contains a Linux `.node` module. Re-run `./scripts/build-win.sh`; it swaps in the Windows `better-sqlite3` prebuild and rejects ELF files. |

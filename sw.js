@@ -1,107 +1,30 @@
 /* ==========================================================================
-   Taskio — service worker
-   Offline-first cache for the complete web app shell. No data is cached here:
-   IndexedDB already holds user records on the device.
+   Taskio — retired root service worker
+   Earlier builds served the app from the site root and registered a worker
+   from this URL. The app now lives at /app/ with its own worker, so this file
+   exists only to let browsers update the old worker, clear its caches and
+   remove it. It does not register itself for the download page.
    ========================================================================== */
 
-const VERSION = 'v1.0.0';
-const STATIC_CACHE = `taskio-static-${VERSION}`;
-const RUNTIME_CACHE = `taskio-runtime-${VERSION}`;
-
-const ASSETS = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './assets/icons/favicon.svg',
-  './assets/icons/icon.svg',
-  './assets/icons/icon-192.png',
-  './assets/icons/icon-512.png',
-  './assets/icons/icon-maskable-512.png',
-  './css/base.css',
-  './css/layout.css',
-  './css/components.css',
-  './css/modules.css',
-  './css/print.css',
-  './js/app.js',
-  './js/core/utils.js',
-  './js/core/crypto.js',
-  './js/core/db.js',
-  './js/core/icons.js',
-  './js/core/ui.js',
-  './js/core/store.js',
-  './js/core/theme.js',
-  './js/core/router.js',
-  './js/core/charts.js',
-  './js/core/backup.js',
-  './js/core/search.js',
-  './js/modules/dashboard.js',
-  './js/modules/actions.js',
-  './js/modules/expenses.js',
-  './js/modules/passwords.js',
-  './js/modules/todos.js',
-  './js/modules/kanban.js',
-  './js/modules/notes.js',
-  './js/modules/bookmarks.js',
-  './js/modules/calendar.js',
-  './js/modules/filebox.js',
-  './js/modules/prints.js',
-  './js/modules/settings.js',
-];
-
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(STATIC_CACHE)
-      .then((cache) => cache.addAll(ASSETS))
-      .then(() => self.skipWaiting()),
-  );
+self.addEventListener('install', () => {
+  self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(
-        keys
-          .filter((key) => key.startsWith('taskio-') && key !== STATIC_CACHE && key !== RUNTIME_CACHE)
-          .map((key) => caches.delete(key)),
-      ))
-      .then(() => self.clients.claim()),
-  );
-});
-
-self.addEventListener('fetch', (event) => {
-  const { request } = event;
-  if (request.method !== 'GET') return;
-
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-          return response;
-        })
-        .catch(async () => (await caches.match(request)) || (await caches.match('./index.html')) || Response.error()),
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys
+        .filter((key) => key.startsWith('taskio-'))
+        .map((key) => caches.delete(key))
     );
-    return;
-  }
 
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-        }
-        return response;
-      });
-    }),
-  );
-});
+    const clients = await self.clients.matchAll({ type: 'window' });
+    await self.registration.unregister();
 
-self.addEventListener('message', (event) => {
-  if (event.data === 'SKIP_WAITING') self.skipWaiting();
+    // Reload any open tabs so they pick up the site from the network.
+    await Promise.all(
+      clients.map((client) => client.navigate(client.url).catch(() => {}))
+    );
+  })());
 });

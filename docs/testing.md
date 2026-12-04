@@ -28,7 +28,7 @@ Tests use a reduced PBKDF2 iteration count for speed. Production vaults use 310,
 
 The smoke test:
 
-1. Bundles the real `js/app.js` with esbuild (in memory).
+1. Bundles the real `app/js/app.js` with esbuild (in memory).
 2. Boots it in jsdom with a fake IndexedDB, Web Crypto, clipboard and notification stubs.
 3. Asserts the shell, navigation and first-run seed data exist.
 4. Visits every module: dashboard, actions, to-dos, Kanban, notes, bookmarks, calendar, expenses, passwords, FileBox, prints and settings.

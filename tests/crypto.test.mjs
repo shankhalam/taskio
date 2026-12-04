@@ -24,7 +24,7 @@ import {
   randomBytes,
   PBKDF2_ITERATIONS,
   VERIFIER_PLAINTEXT,
-} from '../js/core/crypto.js';
+} from '../app/js/core/crypto.js';
 
 // Tests use a reduced iteration count so the suite stays fast. Production
 // vaults always use PBKDF2_ITERATIONS (310,000).

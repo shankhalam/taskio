@@ -4,8 +4,10 @@ Taskio is a static, multi-page-feeling single-page application built from native
 
 ## Layers
 
+The renderer lives in `app/`. The repository root holds the public download page.
+
 ```text
-index.html
+app/index.html
    │
    ├── css/*.css                  Design tokens and layout
    │
@@ -84,7 +86,7 @@ A `BroadcastChannel('taskio-sync')` notifies other open tabs when a collection c
 
 ## Storage adapters
 
-`js/core/db.js` selects an adapter at load time:
+`app/js/core/db.js` selects an adapter at load time:
 
 - If `window.taskioDesktop?.db` exists (Electron preload), use the SQLite bridge.
 - Otherwise use IndexedDB.
@@ -130,7 +132,7 @@ Auto-lock timers are reset by pointer, keyboard and mouse activity while the mod
 
 ## PWA and offline
 
-`sw.js` pre-caches the app shell (HTML, CSS, JS, icons, manifest). Navigation requests use network-first with a cached fallback; static assets use cache-first. User data is never put in the service worker cache; it lives in IndexedDB/SQLite.
+`app/sw.js` pre-caches the app shell (HTML, CSS, JS, icons, manifest). Navigation requests use network-first with a cached fallback; static assets use cache-first. User data is never put in the service worker cache; it lives in IndexedDB/SQLite.
 
 The service worker is registered only on `http:`/`https:` origins. It is skipped under Electron's `app://` scheme.
 
@@ -141,7 +143,7 @@ The service worker is registered only on `http:`/`https:` origins. It is skipped
 1. Registers a privileged `app://` scheme with standard, secure and fetch privileges.
 2. Opens `taskio.db` in Electron's user-data directory and creates the `records` table.
 3. Exposes validated IPC handlers for the database and app info.
-4. Loads `app://taskio/index.html`.
+4. Loads `app://taskio/index.html` from the `app/` renderer root.
 
 `electron/preload.js` exposes only `window.taskioDesktop.db` and `window.taskioDesktop.app.info` through `contextBridge`. `nodeIntegration` is off, `contextIsolation` and `sandbox` are on. External links open in the system browser; navigation away from the app origin is blocked.
 

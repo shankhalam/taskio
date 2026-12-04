@@ -1,7 +1,7 @@
 /* ==========================================================================
    Taskio — core/theme.js
    Light / dark / system theme handling and accent colour selection.
-   The very first paint is handled by an inline snippet in index.html.
+   The very first paint is handled by an inline snippet in app/index.html.
    ========================================================================== */
 
 import { store } from './store.js';

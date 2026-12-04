@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Stage the public website for GitHub Pages.
 #
-# The download page becomes the project root (index.html) and the installable
-# web app is published under /app/. Everything else stays out of the artifact.
+# The repository root is already the deployable layout: index.html is the
+# download page and app/ is the installable web app. This script copies just
+# those files (plus the legacy worker cleanup) into a clean directory.
 #
 # Usage: scripts/stage-site.sh [output-directory]   (default: _site)
 set -euo pipefail
@@ -14,7 +15,7 @@ if [[ "$OUT" != /* ]]; then
   OUT="$ROOT/$OUT"
 fi
 
-for required in website.html index.html manifest.webmanifest sw.js; do
+for required in index.html sw.js app/index.html app/manifest.webmanifest app/sw.js; do
   if [[ ! -f "$ROOT/$required" ]]; then
     echo "stage-site: missing $required" >&2
     exit 1
@@ -22,17 +23,16 @@ for required in website.html index.html manifest.webmanifest sw.js; do
 done
 
 rm -rf "$OUT"
-mkdir -p "$OUT/app"
+mkdir -p "$OUT"
 
-# Landing page at the project root.
-cp "$ROOT/website.html" "$OUT/index.html"
+# Download page at the project root.
+cp "$ROOT/index.html" "$OUT/index.html"
 
-# Installable web app, complete with its own relative paths and service worker.
-cp "$ROOT/index.html" "$ROOT/manifest.webmanifest" "$ROOT/sw.js" "$OUT/app/"
-cp -R "$ROOT/css" "$ROOT/js" "$ROOT/assets" "$OUT/app/"
+# Legacy root-worker cleanup for browsers that installed the old app shell.
+cp "$ROOT/sw.js" "$OUT/sw.js"
 
-# The landing page uses the shared favicon and social preview image.
-cp -R "$ROOT/assets" "$OUT/assets"
+# The complete installable web app, with its own relative paths and worker.
+cp -R "$ROOT/app" "$OUT/app"
 
 # GitHub Pages should serve files verbatim.
 touch "$OUT/.nojekyll"

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SITE = path.join(ROOT, 'website.html');
+const SITE = path.join(ROOT, 'index.html');
 const html = fs.readFileSync(SITE, 'utf8');
 const { window } = new JSDOM(html);
 const { document } = window;
@@ -95,7 +95,12 @@ test('in-page links and ids are valid', () => {
   assert.ok(ids.has('privacy'));
   assert.ok(ids.has('downloads'));
   assert.ok(ids.has('faq'));
-  assert.equal(document.querySelectorAll('[data-app-link]').length, 4, 'all app entry points should be marked');
+  const appLinks = [...document.querySelectorAll('[data-app-link]')];
+  assert.equal(appLinks.length, 4, 'all app entry points should be marked');
+  for (const link of appLinks) {
+    assert.equal(link.getAttribute('href'), 'app/', 'the app must be linked under /app/');
+  }
+  assert.ok(fs.existsSync(path.join(ROOT, 'app', 'assets', 'icons', 'favicon.svg')));
 });
 
 test('the Pages staging script produces the documented layout', () => {
@@ -107,14 +112,14 @@ test('the Pages staging script produces the documented layout', () => {
     });
 
     const read = (...parts) => fs.readFileSync(path.join(output, ...parts), 'utf8');
-    assert.equal(read('index.html'), html, 'the landing page should be the site root');
+    assert.equal(read('index.html'), html, 'the download page should be the site root');
     assert.ok(read('app', 'index.html').includes('Taskio'));
+    assert.ok(fs.existsSync(path.join(output, 'sw.js')), 'legacy worker cleanup should be published');
     assert.ok(fs.existsSync(path.join(output, 'app', 'sw.js')));
     assert.ok(fs.existsSync(path.join(output, 'app', 'manifest.webmanifest')));
     assert.ok(fs.existsSync(path.join(output, 'app', 'css', 'base.css')));
     assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'app.js')));
     assert.ok(fs.existsSync(path.join(output, 'app', 'assets', 'icons', 'icon-512.png')));
-    assert.ok(fs.existsSync(path.join(output, 'assets', 'icons', 'icon-512.png')));
     assert.ok(fs.existsSync(path.join(output, '.nojekyll')));
   } finally {
     fs.rmSync(output, { recursive: true, force: true });

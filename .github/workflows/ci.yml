@@ -28,7 +28,7 @@ jobs:
 
       - name: Syntax check
         run: |
-          for file in $(find js electron -name '*.js'); do
+          for file in $(find app/js electron -name '*.js'); do
             node --check "$file"
           done
 

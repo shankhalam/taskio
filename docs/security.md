@@ -34,7 +34,7 @@ AES-256-GCM key
       └── one fresh random 12-byte IV per encrypted record
 ```
 
-Parameters are defined in `js/core/crypto.js`:
+Parameters are defined in `app/js/core/crypto.js`:
 
 - KDF: PBKDF2-HMAC-SHA-256, 310,000 iterations, 16-byte random salt.
 - Cipher: AES-256-GCM, 12-byte random IV per record, 128-bit authentication tag.

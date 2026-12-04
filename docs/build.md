@@ -29,7 +29,7 @@ Requirements:
 1. Push the repository to GitHub.
 2. Open **Settings → Pages**.
 3. Set **Source** to **GitHub Actions**.
-4. Push to `main`, or run **Actions → Deploy web app → Run workflow**.
+4. Push to `main`, or run **Actions → Deploy website → Run workflow**.
 5. Visit `https://<user>.github.io/<repo>/` for the site, or `/app/` for the web app.
 
 Stage the same layout locally with `npm run stage:site`, or stage and serve it with `npm run preview:site`. Electron sources, tests, build scripts and `release/` are not deployed.

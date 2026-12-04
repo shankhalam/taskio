@@ -15,6 +15,7 @@ release/
 dist/
 out/
 app/
+_site/
 .win-test/
 .win-unpacked/
 .linux-unpacked/

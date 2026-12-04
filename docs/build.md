@@ -16,19 +16,25 @@ Requirements:
 - Use HTTPS or `localhost` so Web Crypto and service workers are available.
 - All asset paths are relative, so the app works from a subdirectory (for example GitHub Pages project sites).
 
-### GitHub Pages
+### Website and GitHub Pages
 
-The repository includes `.github/workflows/pages.yml`. On every push to `main` (or `master`) it stages the static app and deploys it with GitHub's official Pages actions.
+`website.html` is the public download page. It is fully standalone: styles, icons and script are inline, and there is no build step. Download buttons point at GitHub release assets and use the GitHub API to pick the current release version, file sizes and exact URLs; if the API is unavailable they fall back to the latest release page.
+
+`.github/workflows/pages.yml` runs `scripts/stage-site.sh` on every push to `main` (or `master`) and deploys the result with GitHub's official Pages actions:
+
+- `_site/index.html` — the download page.
+- `_site/app/` — the installable web app, with `manifest.webmanifest`, `sw.js`, `css/`, `js/` and `assets/`.
+- `_site/assets/` — shared icons for the landing page.
 
 1. Push the repository to GitHub.
 2. Open **Settings → Pages**.
 3. Set **Source** to **GitHub Actions**.
 4. Push to `main`, or run **Actions → Deploy web app → Run workflow**.
-5. Visit `https://<user>.github.io/<repo>/`.
+5. Visit `https://<user>.github.io/<repo>/` for the site, or `/app/` for the web app.
 
-The workflow publishes only `index.html`, `manifest.webmanifest`, `sw.js`, `css/`, `js/`, `assets/` and `.nojekyll`. Electron sources, tests and build scripts are not deployed.
+Stage the same layout locally with `npm run stage:site`, or stage and serve it with `npm run preview:site`. Electron sources, tests, build scripts and `release/` are not deployed.
 
-`manifest.webmanifest`, `sw.js` and `assets/icons/*` use relative paths, so the app also works from a project subpath. The service worker scope is the app directory.
+`manifest.webmanifest`, `sw.js` and `assets/icons/*` use relative paths, so the app also works from the `/app/` subpath. The service worker scope is the app directory.
 
 ### Cache updates
 

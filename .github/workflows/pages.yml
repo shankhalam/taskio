@@ -21,12 +21,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Publish only the static web app. Electron sources, tests and build
-      # scripts stay out of the Pages artifact.
+      # Publish the download site at the project root and the installable web
+      # app under /app/. Electron sources, tests and build scripts stay out.
       - name: Stage static site
-        run: |
-          mkdir -p _site
-          cp -R index.html manifest.webmanifest sw.js css js assets .nojekyll _site/
+        run: bash scripts/stage-site.sh _site
 
       - uses: actions/configure-pages@v5
 

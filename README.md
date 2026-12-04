@@ -47,11 +47,23 @@ The first launch seeds two accounts, two task lists, a Kanban board and a welcom
 
 Serve over HTTPS (or `localhost`), open Taskio in a Chromium-based browser, and use **Install app** in the address bar or in **Settings → About Taskio**. A service worker caches the app shell so it keeps working offline. Your data is already local and is not cached by the service worker.
 
-### Deploy to GitHub Pages
+### Website and GitHub Pages
 
-The web app is a static site. Push the repository to GitHub, open **Settings → Pages**, and set the source to **GitHub Actions**. The included `pages.yml` workflow then deploys every push to `main`. All paths are relative, so it works from a project subpath such as `https://user.github.io/taskio/`.
+`website.html` is a standalone download page: one file, inline CSS and JavaScript, no build step. It describes the app, the modules and the privacy model, and its buttons link to the latest GitHub release assets.
 
-You can also deploy manually by copying `index.html`, `manifest.webmanifest`, `sw.js`, `css/`, `js/` and `assets/` to any static host.
+The included `pages.yml` workflow publishes that page at the project root and the installable web app under `/app/`. Open **Settings → Pages**, set the source to **GitHub Actions**, and push to `main`:
+
+- Website: `https://<user>.github.io/<repo>/`
+- Web app: `https://<user>.github.io/<repo>/app/`
+
+To preview the exact deployment locally:
+
+```bash
+npm run stage:site     # writes _site/
+npm run preview:site   # stages and serves http://localhost:8080
+```
+
+You can also deploy manually by copying `index.html`, `manifest.webmanifest`, `sw.js`, `css/`, `js/` and `assets/` to any static host. The app uses relative paths, so it works from a subpath.
 
 ## Desktop app (Electron + SQLite)
 
@@ -101,6 +113,7 @@ Native module prerequisites for `better-sqlite3`: Python 3, `make` and a C++ too
 ```text
 Taskio/
 ├── index.html                 App shell
+├── website.html               Standalone download page (inline CSS/JS)
 ├── manifest.webmanifest       PWA manifest
 ├── sw.js                      Offline service worker
 ├── css/
@@ -131,14 +144,15 @@ Taskio/
 │   ├── build-deb.py           Dependency-free Debian package builder
 │   ├── build-win.sh           Wine-free Windows installer/portable build
 │   ├── build-mac-dmg.sh       Ad-hoc signed macOS DMG build (macOS or Linux)
+│   ├── stage-site.sh          Stage the website and web app for GitHub Pages
 │   └── dmg-builder/           Rust HFS+/UDIF builder for Linux (vendored udif)
 ├── .github/workflows/
 │   ├── ci.yml                 Tests and syntax checks
-│   ├── pages.yml              GitHub Pages deployment
+│   ├── pages.yml              Website and web app deployment
 │   └── release.yml            Native installers and GitHub Releases
 ├── assets/icons/              SVG and PNG app icons
 ├── build/icon.png             Installer icon
-├── tests/                     Crypto and headless smoke tests
+├── tests/                     Crypto, site and headless smoke tests
 └── docs/                      Architecture, schema, security, build, testing
 ```
 

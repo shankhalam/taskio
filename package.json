@@ -1,0 +1,112 @@
+{
+  "name": "taskio",
+  "productName": "Taskio",
+  "version": "1.0.0",
+  "description": "A private, offline-first all-in-one productivity suite: actions, expenses, passwords, tasks, kanban, notes, bookmarks, calendar, secure files and office templates.",
+  "author": {
+    "name": "Shan Khalam"
+  },
+  "license": "MIT",
+  "private": true,
+  "main": "electron/main.js",
+  "homepage": "./",
+  "scripts": {
+    "start": "electron .",
+    "dev": "TASKIO_DEVTOOLS=1 electron .",
+    "serve": "python3 -m http.server 8080",
+    "test": "node --test tests/*.test.mjs",
+    "test:crypto": "node --test tests/crypto.test.mjs",
+    "test:smoke": "node --test tests/smoke.test.mjs",
+    "postinstall": "electron-builder install-app-deps",
+    "pack": "electron-builder --dir",
+    "pack:linux": "electron-builder --linux --dir",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win",
+    "dist:win:linux": "bash scripts/build-win.sh",
+    "dist:linux": "electron-builder --linux",
+    "dist:deb": "python3 scripts/build-deb.py",
+    "dist:mac": "electron-builder --mac"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.7.0"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.0",
+    "fake-indexeddb": "^6.0.0",
+    "jsdom": "^25.0.1"
+  },
+  "build": {
+    "appId": "app.taskio.desktop",
+    "productName": "Taskio",
+    "copyright": "Copyright © 2026 Shan Khalam",
+    "asar": true,
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "index.html",
+      "manifest.webmanifest",
+      "sw.js",
+      "css/**/*",
+      "js/**/*",
+      "assets/**/*",
+      "electron/**/*",
+      "!**/*.map"
+    ],
+    "extraMetadata": {
+      "name": "taskio"
+    },
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64", "arm64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "artifactName": "${productName}-${version}-Setup-${arch}.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Taskio",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-Portable-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        { "target": "AppImage", "arch": ["x64"] },
+        { "target": "deb", "arch": ["x64"] }
+      ],
+      "icon": "build/icon.png",
+      "category": "Office;Utility;Finance;Security",
+      "maintainer": "Shan Khalam <noreply@taskio.local>",
+      "synopsis": "Private, offline-first productivity suite",
+      "description": "Taskio combines action tracking, expenses, passwords, tasks, kanban, notes, bookmarks, calendar, secure files and printable office templates in one local-first application.",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        { "target": "dmg", "arch": ["x64", "arm64"] },
+        { "target": "zip", "arch": ["x64", "arm64"] }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "Taskio ${version}",
+      "contents": [
+        { "x": 130, "y": 220 },
+        { "x": 410, "y": 220, "type": "link", "path": "/Applications" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "Taskio — Productivity Suite",
+  "short_name": "Taskio",
+  "description": "A private, offline-first productivity suite: actions, expenses, passwords, tasks, kanban, notes, bookmarks, calendar, secure files and office templates.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#f5f6fa",
+  "theme_color": "#5b5bd6",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["productivity", "business", "finance", "utilities"],
+  "icons": [
+    { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "assets/icons/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "New task", "short_name": "Task", "url": "./#/todos?new=1", "description": "Add a task to your to-do list" },
+    { "name": "New action", "short_name": "Action", "url": "./#/actions?new=1", "description": "Track a commitment or follow-up" },
+    { "name": "New note", "short_name": "Note", "url": "./#/notes?new=1", "description": "Write a new note" },
+    { "name": "Open FileBox", "short_name": "FileBox", "url": "./#/filebox", "description": "Open encrypted private files" }
+  ]
+}

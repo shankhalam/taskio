@@ -1,0 +1,96 @@
+# ---------------------------------------------------------------------------
+# Taskio — files that should never be committed
+# ---------------------------------------------------------------------------
+# Keep the repository source-only. Installers, unpacked Electron builds,
+# extracted test payloads and dependencies are generated locally and are far
+# larger than GitHub's per-file limit.
+# ---------------------------------------------------------------------------
+
+# Dependencies
+node_modules/
+js/node_modules/
+
+# Electron Builder / packaging output
+release/
+dist/
+out/
+app/
+.win-test/
+.win-unpacked/
+.linux-unpacked/
+.mac-unpacked/
+*.blockmap
+builder-debug.yml
+builder-effective-config.yaml
+
+# Local installers and archives
+*.dmg
+*.deb
+*.rpm
+*.AppImage
+*.exe
+*.msi
+*.msix
+*.pkg
+*.snap
+*.zip
+*.7z
+*.tar.gz
+*.tar.xz
+
+# Local databases and user data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# Backups and temporary files
+*.bak
+*.backup
+*.tmp
+*.temp
+*.log
+*.pid
+*.seed
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+
+# Test and coverage output
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+.cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Editors and IDEs
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.code-workspace

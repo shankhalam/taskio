@@ -1,0 +1,60 @@
+/* ==========================================================================
+   Taskio — print.css
+   Dedicated print output. The on-screen preview and printed sheet share the
+   same .paper markup so what you preview is what you print.
+   ========================================================================== */
+
+.print-root { display: none; }
+
+@media print {
+  @page { margin: 0; }
+
+  html, body {
+    overflow: visible !important;
+    height: auto !important;
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  body > *:not(.print-root) { display: none !important; }
+
+  .print-root {
+    display: block !important;
+    position: static;
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+
+  .print-root .paper {
+    display: block;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 14mm 12mm !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    background: #fff !important;
+    color: #111 !important;
+    font-size: 10.5pt;
+    line-height: 1.42;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-root .paper[data-size="A5"] { padding: 10mm 9mm !important; font-size: 9pt; }
+
+  .print-root .paper table { page-break-inside: auto; }
+  .print-root .paper tr { page-break-inside: avoid; page-break-after: auto; }
+  .print-root .paper thead { display: table-header-group; }
+  .print-root .paper tfoot { display: table-footer-group; }
+  .print-root .paper h3 { page-break-after: avoid; }
+  .print-root .paper .paper-foot { position: static; }
+  .print-root .paper img { max-width: 100%; }
+  .print-root .paper a { color: inherit; text-decoration: none; }
+}
+
+/* On-screen paper preview is always white/ink regardless of app theme */
+.paper { color-scheme: light; }
+.paper input, .paper textarea { color-scheme: light; }

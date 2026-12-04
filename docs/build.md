@@ -1,0 +1,219 @@
+# Building and packaging
+
+## Web build
+
+There is no build step. The repository is the web app.
+
+```bash
+python3 -m http.server 8080
+# or
+npx serve .
+```
+
+Requirements:
+
+- Serve over HTTP. `file://` will not load ES modules.
+- Use HTTPS or `localhost` so Web Crypto and service workers are available.
+- All asset paths are relative, so the app works from a subdirectory (for example GitHub Pages project sites).
+
+### GitHub Pages
+
+The repository includes `.github/workflows/pages.yml`. On every push to `main` (or `master`) it stages the static app and deploys it with GitHub's official Pages actions.
+
+1. Push the repository to GitHub.
+2. Open **Settings → Pages**.
+3. Set **Source** to **GitHub Actions**.
+4. Push to `main`, or run **Actions → Deploy web app → Run workflow**.
+5. Visit `https://<user>.github.io/<repo>/`.
+
+The workflow publishes only `index.html`, `manifest.webmanifest`, `sw.js`, `css/`, `js/`, `assets/` and `.nojekyll`. Electron sources, tests and build scripts are not deployed.
+
+`manifest.webmanifest`, `sw.js` and `assets/icons/*` use relative paths, so the app also works from a project subpath. The service worker scope is the app directory.
+
+### Cache updates
+
+When you change app files, bump `VERSION` in `sw.js`. The new worker installs, caches the new shell and shows a “new version is ready” toast. Old `taskio-*` caches are deleted on activation.
+
+## Desktop prerequisites
+
+- Node.js 20+
+- npm 10+
+- Python 3, `make`, and a C++ toolchain for `better-sqlite3`
+  - Debian/Ubuntu: `sudo apt install build-essential python3`
+  - Fedora: `sudo dnf groupinstall "Development Tools"`
+  - macOS: `xcode-select --install`
+  - Windows: Visual Studio Build Tools with the C++ workload
+
+## Install
+
+```bash
+npm install
+```
+
+This installs Electron, `better-sqlite3`, `electron-builder` and test tooling. The `postinstall` script runs `electron-builder install-app-deps`, which rebuilds native modules against the bundled Electron ABI.
+
+If `better-sqlite3` fails to rebuild:
+
+```bash
+npm rebuild better-sqlite3 --build-from-source
+# or
+npx electron-rebuild -f -w better-sqlite3
+```
+
+## Run
+
+```bash
+npm start        # production-like run
+npm run dev      # same, with DevTools enabled
+```
+
+The database is created at:
+
+- Linux: `~/.config/Taskio/taskio.db`
+- macOS: `~/Library/Application Support/Taskio/taskio.db`
+- Windows: `%APPDATA%\Taskio\taskio.db`
+
+The exact path is shown in **File → Open data folder** and in the Help → About dialog.
+
+## Package installers
+
+```bash
+npm run pack        # unpacked app directory (quick check)
+npm run dist        # current platform
+npm run dist:win    # NSIS installer + portable x64
+npm run dist:linux  # AppImage + .deb
+npm run dist:mac    # .dmg + .zip
+```
+
+Artifacts are written to `release/`.
+
+Configured targets:
+
+| Platform | Targets |
+| --- | --- |
+| Windows | NSIS installer (x64, arm64), portable x64 |
+| Linux | AppImage x64, `.deb` x64 |
+| macOS | DMG and ZIP (x64, arm64) |
+
+Installer icon: `build/icon.png` (512×512 PNG) plus `build/icon.ico` for the NSIS installer and shortcuts. Electron Builder generates platform-specific formats from the PNG on native runners; the committed `.ico` lets the Linux cross-build brand the installer without image tooling.
+
+### Debian package without fpm
+
+Electron Builder normally builds `.deb` files through its bundled `fpm`/Ruby runtime. On minimal or sandboxed Linux systems that runtime can fail with:
+
+```text
+ruby: error while loading shared libraries: libcrypt.so.1
+```
+
+Taskio ships a dependency-free fallback that assembles a valid `.deb` (ar container, `control.tar.xz`, `data.tar.xz`) with the Python standard library:
+
+```bash
+npm run pack:linux     # creates release/linux-unpacked
+npm run dist:deb       # creates release/Taskio-<version>-amd64.deb
+```
+
+The script installs the app to `/opt/Taskio`, adds `/usr/bin/taskio`, a desktop entry and a 512×512 icon. It is also what the Linux CI job uses, so release packages are reproducible even when `fpm` is unavailable.
+
+Both tarballs are written in **GNU tar format**. Python's default PAX format emits extended headers for long paths, and `dpkg` rejects those with:
+
+```text
+corrupted filesystem tarfile in package archive: unsupported PAX tar header type 'x'
+```
+
+If you modify the builder, keep `format=tarfile.GNU_FORMAT` and rebuild with `npm run dist:deb`.
+
+### Windows installer on Linux without Wine
+
+Electron Builder can package a Windows app directory on Linux, but its NSIS and `rcedit` steps normally require Wine. Taskio ships a Wine-free path:
+
+```bash
+./scripts/build-win.sh
+```
+
+The script:
+
+1. Runs `electron-builder --win --x64 --dir` with `win.signAndEditExecutable=false`.
+2. Replaces the cross-compiled Linux `better_sqlite3.node` with the official Windows prebuild for the bundled Electron ABI using `prebuild-install` (`--runtime electron --platform win32 --arch x64`).
+3. Fails the build if any `.node`, `.dll` or `.exe` in the payload is still a Linux ELF binary.
+4. Compiles `scripts/installer.nsi` with the Linux `makensis` that Electron Builder downloads into its cache (or a system `makensis`), using `build/icon.ico`.
+5. Writes `release/Taskio-<version>-Setup-x64.exe` and `release/Taskio-<version>-win-x64-portable.zip`, then `release/SHA256SUMS-win.txt`.
+
+Cross-packaging without step 2 produces an installer whose SQLite module is a Linux ELF, which fails on Windows at first database access. Keep the native-module check in place when changing dependencies.
+
+Verify a cross-built installer before publishing:
+
+```bash
+7z l release/Taskio-<version>-Setup-x64.exe
+7z x -o/tmp/taskio-win release/Taskio-<version>-Setup-x64.exe
+file /tmp/taskio-win/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node
+# must report: PE32+ executable ... (DLL), x86-64
+```
+
+Use 7-Zip 22+ to inspect NSIS 3 installers; older bundled copies (for example 16.02) report “Can not open the file as archive” even for valid installers. The `.exe` itself is still best smoke-tested on a real Windows machine or VM.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes and pull requests:
+
+- installs dependencies without running native/Electron postinstall scripts
+- syntax-checks every file in `js/` and `electron/`
+- runs `npm test` (crypto and full-application smoke tests)
+
+## Publishing a release
+
+`.github/workflows/release.yml` builds installers on native runners and attaches them to a GitHub Release.
+
+1. Bump `version` in `package.json` and `VERSION` in `sw.js`.
+2. Commit the change.
+3. Tag and push:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The workflow runs the tests first, then builds:
+
+| Runner | Output |
+| --- | --- |
+| `windows-latest` | `Taskio-<version>-Setup-x64.exe` (NSIS installer) and `Taskio-<version>-Portable-x64.exe` |
+| `ubuntu-latest` | `Taskio-<version>-x86_64.AppImage` and `Taskio-<version>-amd64.deb` |
+| `macos-latest` | `Taskio-<version>-x64.dmg`, `Taskio-<version>-arm64.dmg` and ZIP archives |
+
+It then publishes a release containing every artifact plus `SHA256SUMS.txt`. You can also start a build manually from **Actions → Release → Run workflow** and supply a tag.
+
+Builds are unsigned by default (`CSC_IDENTITY_AUTO_DISCOVERY=false`). Add the signing secrets described below to remove SmartScreen and Gatekeeper warnings.
+
+## Code signing
+
+Unsigned builds trigger SmartScreen/Gatekeeper warnings.
+
+- **Windows**: provide a code-signing certificate via `CSC_LINK` / `CSC_KEY_PASSWORD` or electron-builder's `win.certificateFile` settings.
+- **macOS**: set `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` for signing and notarisation. Hardened runtime is enabled in `package.json`.
+- **Linux**: AppImage and `.deb` do not require signing for local use. Distribute checksums if you publish them.
+
+Build macOS artifacts on macOS. Cross-compiling DMG/notarisation from Linux is not supported. Windows artifacts can be cross-built on Linux with `scripts/build-win.sh` (no Wine); native Windows runners remain the reference build.
+
+## Architecture notes
+
+- `main` process: `electron/main.js`
+- Preload bridge: `electron/preload.js`
+- Renderer: the same `index.html`, `css/` and `js/` used by the web app
+- Renderer URL: `app://taskio/index.html`
+- Database: one SQLite table, `records(store, id, data, updated_at)`
+
+The renderer is sandboxed with context isolation. Do not enable `nodeIntegration`; all database access goes through the preload bridge.
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| Blank window | Run `npm run dev` and check DevTools. Confirm `electron/main.js` exists and `main` in `package.json` points to it. |
+| `better-sqlite3` ABI error | Re-run `npm install` or `npx electron-rebuild -f -w better-sqlite3`. |
+| `ERR_FILE_NOT_FOUND` for modules | The web app must be served over HTTP, not opened via `file://`. |
+| Vault will not unlock | The master password is case-sensitive and cannot be recovered. Restore an older backup only if you know its master password. |
+| Service worker serves stale files | Bump `VERSION` in `sw.js`, reload twice, or unregister the worker in DevTools. |
+| Installer build fails on Linux | Install `rpm`/`fakeroot`/`dpkg` tooling as prompted by electron-builder, or use `npm run pack:linux && npm run dist:deb` to build the `.deb` without `fpm`. For Windows, run `./scripts/build-win.sh`. |
+| Windows build fails with `wine is required` | Do not run `electron-builder --win` directly on Linux. `scripts/build-win.sh` packages with `signAndEditExecutable=false` and compiles NSIS with the bundled `makensis` instead. |
+| Windows app crashes on first database access | The payload contains a Linux `.node` module. Re-run `./scripts/build-win.sh`; it swaps in the Windows `better-sqlite3` prebuild and rejects ELF files. |
+| `corrupted filesystem tarfile in package archive` | The `.deb` was built with PAX tar headers. Rebuild with `npm run pack:linux && npm run dist:deb`; the bundled script uses GNU format. |

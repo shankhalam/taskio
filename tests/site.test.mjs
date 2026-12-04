@@ -49,6 +49,8 @@ test('the download site is standalone and complete', () => {
   assert.ok(document.body.textContent.includes('Shan Khalam'), 'developer credit must be visible');
   assert.ok(html.includes('MIT License'), 'license should be mentioned');
   assert.ok(html.includes('No telemetry'), 'privacy promise should be stated');
+  assert.ok(html.includes("location.hash.indexOf('#/') === 0"), 'old app links should redirect to /app/');
+  assert.ok(html.includes('display-mode: standalone'), 'installed copies should open the app');
 });
 
 test('download buttons cover every published artifact', () => {

@@ -20,6 +20,18 @@
   <link rel="icon" href="app/assets/icons/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="app/assets/icons/icon-192.png" />
   <script>
+    // Keep old links and installed copies working after the app moved to /app/.
+    (function () {
+      try {
+        var standalone = window.matchMedia('(display-mode: standalone)').matches ||
+          window.navigator.standalone === true;
+        if (standalone || location.hash.indexOf('#/') === 0) {
+          location.replace('app/' + location.hash);
+        }
+      } catch (e) { /* ignore */ }
+    })();
+  </script>
+  <script>
     // Set the theme before the stylesheet paints to avoid a flash.
     (function () {
       try {

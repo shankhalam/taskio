@@ -151,6 +151,50 @@ file /tmp/taskio-win/resources/app.asar.unpacked/node_modules/better-sqlite3/bui
 
 Use 7-Zip 22+ to inspect NSIS 3 installers; older bundled copies (for example 16.02) report “Can not open the file as archive” even for valid installers. The `.exe` itself is still best smoke-tested on a real Windows machine or VM.
 
+### macOS DMG on Linux without `hdiutil`
+
+Electron Builder can unpack a macOS `.app` on Linux, but it cannot sign it or create a DMG. Taskio ships a cross-platform fallback:
+
+```bash
+npm run dist:mac:linux             # arm64
+npm run dist:mac:linux -- x64      # Intel
+./scripts/build-mac-dmg.sh arm64   # same, directly
+```
+
+On macOS the script uses the native tools:
+
+1. `electron-builder --mac --<arch> --dir -c.mac.identity=null` (only if the app bundle is missing).
+2. `codesign --force --deep --sign -` to apply an ad-hoc signature.
+3. `hdiutil create -format UDZO` and `hdiutil verify`.
+
+On Linux it uses the Rust helper in `scripts/dmg-builder`. Prerequisites: Rust 1.85+ (the vendored crate uses edition 2024), a C linker (`build-essential` on Debian/Ubuntu) and `rcodesign`.
+
+1. Packages the app with Electron Builder. The `better-sqlite3` prebuild is already a Mach-O for the target architecture.
+2. Signs the bundle recursively with `rcodesign` (set `RCODESIGN=/path/to/rcodesign`). Ad-hoc signing is mandatory on Apple Silicon.
+3. Creates an HFS+ volume with `fs-mac`, materialises the 14 framework symlinks, sets executable bits and marks `Taskio.app` as a bundle.
+4. Wraps the volume in a **standard** UDIF container with `udif`, writes an `/Applications` shortcut, and compresses with zlib.
+5. Extracts the finished image and runs the HFS+ `fsck` implementation, then writes `release/SHA256SUMS-mac-<arch>.txt`.
+
+`udif` 0.4.2 writes the koly master checksum where the 120-byte `Reserved1` field belongs, which makes `7-Zip` report `Headers Error` and macOS reject the image. `scripts/dmg-builder/vendor/udif` is the upstream crate with that layout corrected; see `vendor/udif/PATCHES.md`.
+
+Verify on Linux:
+
+```bash
+scripts/dmg-builder/target/release/udif-verify \
+  release/Taskio-<version>-arm64.dmg --extract /tmp/taskio.hfs
+7z l release/Taskio-<version>-arm64.dmg
+```
+
+Extract the app and compare hashes, symlinks and modes before publishing. `udif-verify` prints the partition table, checks the block map/checksums, extracts the HFS+ volume and reports fsck errors.
+
+These cross-built images are **ad-hoc signed, not notarised**. Gatekeeper will warn on first launch; users can right-click → **Open**, or run:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Taskio.app
+```
+
+For public distribution, build and notarise on macOS with the signing secrets below. The cross-build is intended for CI artifacts, internal testing and users who accept the Gatekeeper prompt.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on pushes and pull requests:
@@ -192,7 +236,7 @@ Unsigned builds trigger SmartScreen/Gatekeeper warnings.
 - **macOS**: set `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` for signing and notarisation. Hardened runtime is enabled in `package.json`.
 - **Linux**: AppImage and `.deb` do not require signing for local use. Distribute checksums if you publish them.
 
-Build macOS artifacts on macOS. Cross-compiling DMG/notarisation from Linux is not supported. Windows artifacts can be cross-built on Linux with `scripts/build-win.sh` (no Wine); native Windows runners remain the reference build.
+Build signed/notarised macOS artifacts on macOS. An ad-hoc, unnotarised `.dmg` can be cross-built on Linux with `scripts/build-mac-dmg.sh` for testing; Apple's signing and notarisation services still require a macOS host and Developer ID credentials. Windows artifacts can be cross-built on Linux with `scripts/build-win.sh` (no Wine); native Windows runners remain the reference build.
 
 ## Architecture notes
 

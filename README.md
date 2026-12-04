@@ -87,11 +87,12 @@ Build locally:
 npm run dist:win          # on Windows: NSIS installer + portable .exe
 npm run dist:win:linux    # on Linux: same Windows payload, no Wine required
 npm run dist:linux        # AppImage + .deb
-npm run dist:mac          # .dmg + .zip
+npm run dist:mac          # .dmg + .zip (macOS host)
+npm run dist:mac:linux    # on Linux: ad-hoc signed .dmg (see docs/build.md)
 npm run dist              # current platform
 ```
 
-Output is written to `release/`. Cross-building for macOS generally requires a macOS host. Windows installers **can** be produced on Linux: `scripts/build-win.sh` packages the app with Electron Builder, swaps `better-sqlite3` for the official Windows prebuild (cross-packaging otherwise leaves a Linux `.node` file in the payload), and compiles the NSIS installer with the `makensis` binary that Electron Builder already downloads. No Wine is needed. On minimal Linux systems where Electron Builder's bundled `fpm` cannot run, use `npm run pack:linux && npm run dist:deb` to assemble the `.deb` with the included Python script.
+Output is written to `release/`. Cross-building for macOS on Linux is supported for ad-hoc, unnotarised images: `scripts/build-mac-dmg.sh` packages the `.app`, signs every Mach-O with [rcodesign](https://github.com/indygreg/apple-platform-rs), builds an HFS+ volume and wraps it in a standard UDIF `.dmg` without `hdiutil`. Windows installers **can** be produced on Linux: `scripts/build-win.sh` packages the app with Electron Builder, swaps `better-sqlite3` for the official Windows prebuild (cross-packaging otherwise leaves a Linux `.node` file in the payload), and compiles the NSIS installer with the `makensis` binary that Electron Builder already downloads. No Wine is needed. On minimal Linux systems where Electron Builder's bundled `fpm` cannot run, use `npm run pack:linux && npm run dist:deb` to assemble the `.deb` with the included Python script.
 
 Native module prerequisites for `better-sqlite3`: Python 3, `make` and a C++ toolchain (`build-essential` on Debian/Ubuntu, Xcode Command Line Tools on macOS, Visual Studio Build Tools on Windows). `npm install` runs `electron-builder install-app-deps` to rebuild the module for the bundled Electron version.
 
@@ -127,7 +128,10 @@ Taskio/
 │   ├── main.js                Window, app:// protocol, SQLite IPC, menu
 │   └── preload.js             contextBridge database API
 ├── scripts/
-│   └── build-deb.py           Dependency-free Debian package builder
+│   ├── build-deb.py           Dependency-free Debian package builder
+│   ├── build-win.sh           Wine-free Windows installer/portable build
+│   ├── build-mac-dmg.sh       Ad-hoc signed macOS DMG build (macOS or Linux)
+│   └── dmg-builder/           Rust HFS+/UDIF builder for Linux (vendored udif)
 ├── .github/workflows/
 │   ├── ci.yml                 Tests and syntax checks
 │   ├── pages.yml              GitHub Pages deployment

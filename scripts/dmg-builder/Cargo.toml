@@ -1,0 +1,18 @@
+[package]
+name = "taskio-dmg"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+byteorder = "1"
+disk-core = "0.3"
+fs-mac = { version = "0.2.5", default-features = false, features = ["hfsplus"] }
+udif = { version = "0.4.2", default-features = false, features = ["create", "extract", "list"] }
+
+[patch.crates-io]
+# Fix the koly trailer layout: upstream 0.4.2 writes the master checksum
+# where the 120-byte Reserved1 field belongs, producing images `hdiutil`
+# and third-party tools reject. See vendor/udif/src/format.rs.
+udif = { path = "vendor/udif" }

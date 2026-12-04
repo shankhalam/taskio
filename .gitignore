@@ -80,6 +80,9 @@ test-results/
 playwright-report/
 .cache/
 
+# Rust build output for scripts/dmg-builder
+scripts/dmg-builder/**/target/
+
 # Python
 __pycache__/
 *.py[cod]

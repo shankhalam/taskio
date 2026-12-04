@@ -25,7 +25,8 @@
     "dist:win:linux": "bash scripts/build-win.sh",
     "dist:linux": "electron-builder --linux",
     "dist:deb": "python3 scripts/build-deb.py",
-    "dist:mac": "electron-builder --mac"
+    "dist:mac": "electron-builder --mac",
+    "dist:mac:linux": "bash scripts/build-mac-dmg.sh"
   },
   "dependencies": {
     "better-sqlite3": "^11.7.0"

@@ -4,7 +4,7 @@
    IndexedDB already holds user records on the device.
    ========================================================================== */
 
-const VERSION = 'v1.0.0';
+const VERSION = 'v2.0.1';
 const STATIC_CACHE = `taskio-static-${VERSION}`;
 const RUNTIME_CACHE = `taskio-runtime-${VERSION}`;
 
@@ -34,6 +34,11 @@ const ASSETS = [
   './js/core/charts.js',
   './js/core/backup.js',
   './js/core/search.js',
+  './js/core/qr.js',
+  './js/core/barcode.js',
+  './js/core/news.js',
+  './js/core/sync.js',
+  './js/core/translate.js',
   './js/modules/dashboard.js',
   './js/modules/actions.js',
   './js/modules/expenses.js',
@@ -45,6 +50,9 @@ const ASSETS = [
   './js/modules/calendar.js',
   './js/modules/filebox.js',
   './js/modules/prints.js',
+  './js/modules/qr.js',
+  './js/modules/music.js',
+  './js/modules/newspaper.js',
   './js/modules/settings.js',
 ];
 

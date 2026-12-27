@@ -24,7 +24,8 @@ const NAV = [
   ['dashboard', 'Dashboard'], ['actions', 'Action Tracker'], ['expenses', 'Expense Tracker'],
   ['passwords', 'Password Manager'], ['todos', 'To-Do'], ['kanban', 'Kanban Board'],
   ['notes', 'Notes'], ['bookmarks', 'Bookmarks'], ['calendar', 'Calendar Notes'],
-  ['filebox', 'FileBox'], ['prints', 'Utility Prints'], ['settings', 'Settings'],
+  ['newspaper', 'Newspaper'], ['music', 'Music Player'],
+  ['qr', 'QR & Barcode'], ['filebox', 'FileBox'], ['prints', 'Utility Prints'], ['settings', 'Settings'],
 ];
 
 const MODULE_META = {
@@ -37,6 +38,9 @@ const MODULE_META = {
   notes: { icon: 'notes', label: 'Notes' },
   bookmarks: { icon: 'bookmark', label: 'Bookmarks' },
   calendar: { icon: 'calendar', label: 'Calendar Notes' },
+  newspaper: { icon: 'newspaper', label: 'Newspaper' },
+  music: { icon: 'music', label: 'Music Player' },
+  qr: { icon: 'qr', label: 'QR & Barcode' },
   filebox: { icon: 'filebox', label: 'FileBox' },
   prints: { icon: 'prints', label: 'Utility Prints' },
   settings: { icon: 'settings', label: 'Settings' },
@@ -69,6 +73,8 @@ function baseResults(query) {
         result({ iconName: 'plus', title: 'New expense', sub: 'Expense Tracker', hash: '#/expenses?new=1' }),
         result({ iconName: 'plus', title: 'New bookmark', sub: 'Bookmarks', hash: '#/bookmarks?new=1' }),
         result({ iconName: 'plus', title: 'New event', sub: 'Calendar', hash: '#/calendar?new=1' }),
+        result({ iconName: 'newspaper', title: 'Read headlines', sub: 'Newspaper', hash: '#/newspaper' }),
+        result({ iconName: 'qr', title: 'Generate QR / barcode', sub: 'QR & Barcode', hash: '#/qr' }),
         result({ iconName: 'theme', title: 'Switch theme', sub: 'Light / dark / system', action: () => { toast(`Theme: ${toggleTheme()}`, { type: 'info' }); } }),
         result({ iconName: 'settings', title: 'Backup & restore', sub: 'Settings', hash: '#/settings?section=backup' }),
       ],
@@ -175,6 +181,8 @@ function baseResults(query) {
   const commands = [
     { title: 'Switch theme', iconName: 'theme', action: () => { toast(`Theme: ${toggleTheme()}`, { type: 'info' }); } },
     { title: 'Backup & restore', iconName: 'database', hash: '#/settings?section=backup' },
+    { title: 'Cloud sync settings', iconName: 'cloud', hash: '#/settings?section=sync' },
+    { title: 'News & translation settings', iconName: 'newspaper', hash: '#/settings?section=news' },
     { title: 'Keyboard shortcuts', iconName: 'keyboard', hash: '#/settings?section=shortcuts' },
   ].filter((cmd) => matches(cmd.title));
   commands.forEach((cmd) => push('Commands', result({ ...cmd, sub: 'Command' })));

@@ -29,8 +29,15 @@ import { renderCalendar } from './modules/calendar.js';
 import { renderFilebox } from './modules/filebox.js';
 import { renderPrints } from './modules/prints.js';
 import { renderSettings } from './modules/settings.js';
+import { renderQr } from './modules/qr.js';
+import { renderMusic } from './modules/music.js';
+import { renderNewspaper } from './modules/newspaper.js';
+import {
+  startSync, completeOAuthFromUrl, consumeOAuthError, getSyncState, scheduleAutoSync,
+  onSyncStatus, SYNC_PROVIDERS,
+} from './core/sync.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '2.0.1';
 
 const NAV_GROUPS = [
   {
@@ -48,6 +55,14 @@ const NAV_GROUPS = [
   {
     label: 'Money',
     items: [['expenses', 'Expense Tracker']],
+  },
+  {
+    label: 'Media & tools',
+    items: [
+      ['newspaper', 'Newspaper'],
+      ['music', 'Music Player'],
+      ['qr', 'QR & Barcode'],
+    ],
   },
   {
     label: 'Security',
@@ -75,6 +90,9 @@ const PAGE_TITLES = {
   notes: 'Notes',
   bookmarks: 'Bookmarks',
   calendar: 'Calendar Notes',
+  newspaper: 'Newspaper',
+  music: 'Music Player',
+  qr: 'QR & Barcode',
   filebox: 'FileBox',
   prints: 'Utility Prints',
   settings: 'Settings',
@@ -111,6 +129,10 @@ async function boot() {
     initSearch();
     initDropdowns();
 
+    const oauthResult = await completeOAuthFromUrl().catch((error) => ({ ok: false, message: error.message || 'Could not finish cloud sign-in.' }));
+    startSync();
+    registerSyncToasts();
+
     registerRoutes();
     buildShell();
     wireShell();
@@ -136,6 +158,20 @@ async function boot() {
     });
 
     window.Taskio = { version: APP_VERSION, store, router };
+
+    if (oauthResult?.ok) {
+      const label = SYNC_PROVIDERS[oauthResult.providerId]?.label || 'cloud provider';
+      toast(`${label} connected. Syncing your data…`, { type: 'success', duration: 4500 });
+      scheduleAutoSync(400);
+    } else if (oauthResult) {
+      const storedError = consumeOAuthError();
+      toast(oauthResult.message || storedError || 'Cloud sign-in was not completed.', { type: 'error', duration: 7000 });
+    } else {
+      const oauthError = consumeOAuthError();
+      if (oauthError) toast(oauthError, { type: 'error', duration: 7000 });
+      const syncState = getSyncState();
+      if (syncState.mode === 'online' && syncState.connected) scheduleAutoSync(800);
+    }
 
     setTimeout(maybeSendDailyNotification, 2500);
   } catch (error) {
@@ -165,7 +201,27 @@ function registerRoutes() {
     .register('calendar', renderCalendar)
     .register('filebox', renderFilebox)
     .register('prints', renderPrints)
+    .register('qr', renderQr)
+    .register('music', renderMusic)
+    .register('newspaper', renderNewspaper)
     .register('settings', renderSettings);
+}
+
+let lastSyncError = '';
+let syncToastUnsub = null;
+
+function registerSyncToasts() {
+  lastSyncError = getSyncState().lastError || '';
+  syncToastUnsub?.();
+  syncToastUnsub = onSyncStatus((syncState) => {
+    if (syncState.lastError && syncState.lastError !== lastSyncError && !syncState.running) {
+      const inSyncSettings = router.current() === 'settings' && String(location.hash).includes('section=sync');
+      if (!inSyncSettings) {
+        toast(`Cloud sync: ${syncState.lastError}`, { type: 'warning', duration: 6000 });
+      }
+    }
+    lastSyncError = syncState.lastError || '';
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -573,7 +629,7 @@ function updateProfileUI() {
   const sidebarName = $('#sidebar-user-name');
   if (sidebarName) sidebarName.textContent = name;
   const meta = $('.sidebar-user-meta small');
-  if (meta) meta.textContent = 'Local-only · by Shan Khalam';
+  if (meta) meta.textContent = 'Private by default · by Shan Khalam';
   const profileMeta = $('#profile-menu .menu-head .tiny');
   if (profileMeta) profileMeta.textContent = email;
   const avatar = $('#topbar-avatar');

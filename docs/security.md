@@ -118,3 +118,13 @@ Copying a password offers a configurable clear timer (`clipboardClear`, default 
 4. Leave auto-lock enabled and lock vaults when stepping away.
 5. Use the desktop build if you need stronger storage durability than browser IndexedDB.
 6. Review the code and run the test suite before trusting the app with high-value secrets.
+
+
+## Optional cloud sync and online features (V2)
+
+- Offline Mode is the default. No sync network request is made until the user configures their own OAuth client, switches to Online Mode and connects a provider.
+- OAuth uses Authorization Code + PKCE. Access/refresh tokens and Google client secrets are stored only in device `localStorage` (`taskio:sync-token:*`, `taskio:sync-secret:*`); they are not written to IndexedDB/SQLite, backups or sync snapshots.
+- Cloud snapshots (`taskio-cloud-sync` v1) contain the synced collections and portable settings. Vault and FileBox records remain encrypted with the user's master-password-derived keys; Taskio never uploads master passwords or derived keys. Files/records are uploaded to the user's chosen Google Drive, OneDrive or Dropbox app folder only when sync is enabled.
+- Disconnecting removes the stored token/secret and sets Offline Mode without deleting local records.
+- News, radio and YouTube connect only from the Newspaper/Music modules; translation sends text only after an explicit Translate action. The YouTube embed uses `youtube-nocookie.com` and no copyrighted audio is downloaded or stored.
+- HTML from feeds or translation is escaped; Notes content remains subject to `sanitizeHtml` with an expanded but still restricted safe-style allow-list (colour, background, alignment, weight, style, decoration, margins/padding, line-height; no URLs or expressions).

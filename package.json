@@ -1,8 +1,8 @@
 {
   "name": "taskio",
   "productName": "Taskio",
-  "version": "1.0.0",
-  "description": "A private, offline-first all-in-one productivity suite: actions, expenses, passwords, tasks, kanban, notes, bookmarks, calendar, secure files and office templates.",
+  "version": "2.0.1",
+  "description": "A private, offline-first all-in-one productivity suite with actions, expenses, passwords, tasks, kanban, rich notes, bookmarks, calendar, secure files, music, newspapers, QR and barcode tools, cloud sync options and printable planners.",
   "author": {
     "name": "Shan Khalam"
   },
@@ -43,7 +43,7 @@
   "build": {
     "appId": "app.taskio.desktop",
     "productName": "Taskio",
-    "copyright": "Copyright © 2026 Shan Khalam",
+    "copyright": "Copyright \u00a9 2026 Shan Khalam",
     "asar": true,
     "directories": {
       "output": "release",
@@ -59,8 +59,19 @@
     },
     "win": {
       "target": [
-        { "target": "nsis", "arch": ["x64", "arm64"] },
-        { "target": "portable", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "icon": "build/icon.png"
     },
@@ -78,20 +89,42 @@
     },
     "linux": {
       "target": [
-        { "target": "AppImage", "arch": ["x64"] },
-        { "target": "deb", "arch": ["x64"] }
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "icon": "build/icon.png",
       "category": "Office;Utility;Finance;Security",
       "maintainer": "Shan Khalam <noreply@taskio.local>",
       "synopsis": "Private, offline-first productivity suite",
-      "description": "Taskio combines action tracking, expenses, passwords, tasks, kanban, notes, bookmarks, calendar, secure files and printable office templates in one local-first application.",
+      "description": "Taskio combines action tracking, expenses, passwords, tasks, kanban, rich notes, bookmarks, calendar and planner, newspaper and radio, QR and barcode tools, secure files, printable templates and optional cloud sync in one local-first application.",
       "artifactName": "${productName}-${version}-${arch}.${ext}"
     },
     "mac": {
       "target": [
-        { "target": "dmg", "arch": ["x64", "arm64"] },
-        { "target": "zip", "arch": ["x64", "arm64"] }
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
       ],
       "icon": "build/icon.png",
       "category": "public.app-category.productivity",
@@ -102,8 +135,16 @@
     "dmg": {
       "title": "Taskio ${version}",
       "contents": [
-        { "x": 130, "y": 220 },
-        { "x": 410, "y": 220, "type": "link", "path": "/Applications" }
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
       ]
     }
   }

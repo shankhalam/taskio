@@ -204,15 +204,24 @@ export function fmtDate(value, pattern) {
   const month = d.getMonth();
   const year = d.getFullYear();
   const pad = (n) => String(n).padStart(2, '0');
-  return p
-    .replace(/YYYY/g, String(year))
-    .replace(/YY/g, String(year).slice(-2))
-    .replace(/MMMM/g, MONTHS[month])
-    .replace(/MMM/g, MONTHS[month].slice(0, 3))
-    .replace(/MM/g, pad(month + 1))
-    .replace(/M/g, String(month + 1))
-    .replace(/DD/g, pad(day))
-    .replace(/D/g, String(day));
+  const WEEKDAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  // Replace every token in a single pass so generated text (for example the
+  // "D" in "Dec") is never mistaken for another format token.
+  return p.replace(/dddd|ddd|YYYY|YY|MMMM|MMM|MM|M|DD|D/g, (token) => {
+    switch (token) {
+      case 'dddd': return WEEKDAYS_LONG[d.getDay()];
+      case 'ddd': return WEEKDAYS_LONG[d.getDay()].slice(0, 3);
+      case 'YYYY': return String(year);
+      case 'YY': return String(year).slice(-2);
+      case 'MMMM': return MONTHS[month];
+      case 'MMM': return MONTHS[month].slice(0, 3);
+      case 'MM': return pad(month + 1);
+      case 'M': return String(month + 1);
+      case 'DD': return pad(day);
+      case 'D': return String(day);
+      default: return token;
+    }
+  });
 }
 
 export function fmtTime(value, withSeconds = false) {
@@ -494,9 +503,11 @@ export function sanitizeHtml(dirty) {
         if (name === 'style') {
           const safeStyle = attr.value
             .split(';')
-            .filter((decl) => /^\s*(color|background-color|text-align|font-weight|font-style|text-decoration)\s*:/i.test(decl))
+            .filter((decl) => /^\s*(color|background-color|text-align|font-weight|font-style|text-decoration|margin-left|margin-right|margin-top|margin-bottom|padding-left|padding-right|line-height)\s*:/i.test(decl))
+            .filter((decl) => !/url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:/i.test(decl))
             .join(';');
-          child.setAttribute('style', safeStyle);
+          if (safeStyle) child.setAttribute('style', safeStyle);
+          else child.removeAttribute('style');
         }
       }
       if (tag === 'A') {

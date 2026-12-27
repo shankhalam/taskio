@@ -23,12 +23,18 @@ app/index.html
           │     ├── search.js     Command palette + secure providers
           │     ├── theme.js      Theme and accent
           │     ├── charts.js     SVG charts
+          │     ├── qr.js         QR encoder (versions 1–10, ECC L/M/Q/H)
+          │     ├── barcode.js    Code 128/39, EAN-13/8 and UPC-A encoders
+          │     ├── news.js       RSS catalogue, fetch, dedupe, offline cache
+          │     ├── translate.js  Optional browser/LibreTranslate provider
+          │     ├── sync.js       Optional cloud sync merge engine + OAuth
           │     └── utils.js      Dates, money, strings, sanitising
           │
           └── modules/            One render function per feature
                 dashboard.js, actions.js, expenses.js, passwords.js,
                 todos.js, kanban.js, notes.js, bookmarks.js, calendar.js,
-                filebox.js, prints.js, settings.js
+                newspaper.js, music.js, qr.js, filebox.js,
+                prints.js, settings.js
 ```
 
 ## Module contract
@@ -81,8 +87,15 @@ Events:
 | `taskio:filebox-locked` | `document` | FileBox locked. |
 | `taskio:profile-changed` | `document` | Name/email changed in Settings. |
 | `taskio:data-restored` | `document` | A backup was applied. |
+| `taskio:sync-status` | `document` | Optional cloud sync status changed (mode, pending changes, running, last result or error). |
 
 A `BroadcastChannel('taskio-sync')` notifies other open tabs when a collection changes, so two tabs stay reasonably consistent.
+
+## Optional cloud sync and online features
+
+Taskio boots in **Offline Mode** (`syncMode: 'offline'`). `core/sync.js` listens for local collection/settings changes only to mark a pending-change flag and tombstones; it makes no network requests until you connect a provider in Online Mode and trigger or schedule a sync. Snapshots use format `taskio-cloud-sync` v1 and are merged by stable record ID and `updatedAt`, with per-record tombstones for deletions. See [cloud-sync.md](cloud-sync.md).
+
+Newspaper uses public Google News RSS feeds with a configurable text-proxy fallback, Translation uses the browser Translator API or a user-configured LibreTranslate-compatible endpoint, and Music Player plays user-selected radio streams or the official YouTube privacy-enhanced embed. These modules only contact third-party services when opened/used or when the user presses Translate. They never upload local user records.
 
 ## Storage adapters
 
@@ -132,7 +145,7 @@ Auto-lock timers are reset by pointer, keyboard and mouse activity while the mod
 
 ## PWA and offline
 
-`app/sw.js` pre-caches the app shell (HTML, CSS, JS, icons, manifest). Navigation requests use network-first with a cached fallback; static assets use cache-first. User data is never put in the service worker cache; it lives in IndexedDB/SQLite.
+The V2 IndexedDB schema adds a `syncQueue` object store via the version 2 upgrade path; existing stores and records are preserved. `app/sw.js` pre-caches the app shell (HTML, CSS, JS, icons, manifest) under `v2.0.1`. Navigation requests use network-first with a cached fallback; static assets use cache-first. User data is never put in the service worker cache; it lives in IndexedDB/SQLite.
 
 The service worker is registered only on `http:`/`https:` origins. It is skipped under Electron's `app://` scheme.
 

@@ -53,6 +53,35 @@ test('the download site is standalone and complete', () => {
   assert.ok(html.includes('display-mode: standalone'), 'installed copies should open the app');
 });
 
+test('the download site reflects the V2.0.1 release and feature set', () => {
+  const pill = document.querySelector('[data-release-version]');
+  assert.ok(pill, 'the release version pill should exist');
+  assert.equal(pill.textContent.trim(), '2.0.1');
+
+  assert.ok(
+    document.querySelector('meta[property="og:description"]')?.content.includes('15 modules'),
+    'social description should mention 15 modules'
+  );
+  assert.ok(document.querySelector('meta[name="description"]')?.content.includes('optional cloud sync'));
+  assert.ok(html.includes('Taskio-2.0.1-arm64.dmg'), 'checksum example should use the current version');
+  assert.ok(html.includes('Taskio-2.0.1-Setup-x64.exe'), 'Windows checksum example should use the current version');
+  assert.ok(html.includes('Fifteen tools'), 'feature heading should describe 15 modules');
+
+  const text = document.body.textContent.replace(/\s+/g, ' ');
+  for (const feature of [
+    'Newspaper', 'Music Player', 'QR & Barcode Generator',
+    'Optional Cloud Sync', '45', 'Offline by default', 'printable calendars',
+  ]) {
+    assert.ok(text.includes(feature), `download page should describe ${feature}`);
+  }
+  assert.ok(/purchase and shopping lists/i.test(text), 'practical templates should be listed');
+  assert.ok(/Official OAuth|official OAuth/i.test(text), 'optional cloud sync should be explained honestly');
+  assert.ok(/disconnecting never deletes local data/i.test(text), 'sync disconnect data safety should be stated');
+
+  assert.ok(!/no cloud sync|no built-in cloud sync|Twelve tools|34 printable|12 modules/i.test(html), 'V1 feature copy must not remain');
+  assert.ok(!/Taskio-1\.0\.0/.test(html), 'V1 checksum examples must not remain');
+});
+
 test('download buttons cover every published artifact', () => {
   const assets = new Set(
     [...document.querySelectorAll('[data-asset]')]
@@ -121,6 +150,12 @@ test('the Pages staging script produces the documented layout', () => {
     assert.ok(fs.existsSync(path.join(output, 'app', 'manifest.webmanifest')));
     assert.ok(fs.existsSync(path.join(output, 'app', 'css', 'base.css')));
     assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'app.js')));
+    assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'core', 'sync.js')));
+    assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'core', 'qr.js')));
+    assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'core', 'barcode.js')));
+    assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'core', 'news.js')));
+    assert.ok(!fs.existsSync(path.join(output, 'app', 'js', 'modules', 'planner.js')), 'removed planner module should not be published');
+    assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'modules', 'prints.js')));
     assert.ok(fs.existsSync(path.join(output, 'app', 'assets', 'icons', 'icon-512.png')));
     assert.ok(fs.existsSync(path.join(output, '.nojekyll')));
   } finally {

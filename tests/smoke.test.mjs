@@ -79,6 +79,16 @@ function createDom(bundle, errors) {
     constructor() {}
   }
   window.Notification = MockNotification;
+  window.print = () => {};
+  // Deterministic, offline-safe fetch stub: failures exercise the newspapers
+  // and music modules' error handling without hitting the network.
+  window.fetch = async (url) => {
+    const target = String(url);
+    if (target.includes('news.google.com') || target.includes('allorigins') || target.includes('rss2json') || target.includes('codetabs') || target.includes('jina.ai') || target.includes('feed2json') || target.includes('youtube.com') || target.includes('radio-browser')) {
+      return { ok: false, status: 503, text: async () => '', json: async () => ({}) };
+    }
+    return { ok: false, status: 404, text: async () => '', json: async () => ({}) };
+  };
   window.addEventListener('unhandledrejection', (event) => {
     errors.push(`unhandledrejection: ${event.reason?.stack || event.reason}`);
   });
@@ -96,39 +106,45 @@ test('the full Taskio app boots and every module renders without errors', { time
 
     const { document } = window;
     assert.ok(window.Taskio, 'app bootstrap should expose window.Taskio');
+    assert.equal(window.Taskio.version, '2.0.1', 'app version should be 2.0.1');
     assert.equal(document.querySelector('#app').hidden, false, 'app shell should be visible');
-    assert.ok(document.querySelectorAll('#nav .nav-item').length >= 12, 'navigation should be populated');
+    assert.equal(document.querySelectorAll('#nav .nav-item').length, 15, 'navigation should list all 15 modules');
+    assert.ok(![...document.querySelectorAll('#nav .nav-item')].some((item) => /Calendar & Task Planner/i.test(item.textContent)), 'the removed planner page should not be in navigation');
 
     const store = window.Taskio.store;
     assert.ok(store.all('accounts').length > 0, 'first run should seed sample accounts');
     assert.ok(store.all('lists').length > 0, 'first run should seed task lists');
     assert.ok(store.all('boards').length > 0, 'first run should seed a kanban board');
     assert.ok(store.all('notes').length > 0, 'first run should seed a welcome note');
+    assert.equal(store.setting('seededVersion'), 2, 'V2 migration should run after seeding');
+    assert.ok(store.all('notes').every((note) => note.formatVersion === 2), 'existing notes should be marked formatVersion 2 without content changes');
+    assert.equal(store.setting('syncMode'), 'offline', 'cloud sync should be off by default');
+    assert.equal(store.setting('newsCountry'), 'IN', 'India should be the initial news edition');
+    assert.equal(store.setting('newsLanguage'), 'en');
 
     const routes = [
       'dashboard', 'actions', 'todos', 'kanban', 'notes', 'bookmarks',
-      'calendar', 'expenses', 'passwords', 'filebox', 'prints', 'settings',
+      'calendar', 'newspaper', 'music', 'qr', 'expenses',
+      'passwords', 'filebox', 'prints', 'settings',
     ];
 
     for (const route of routes) {
       const before = errors.length;
       window.location.hash = `#/${route}`;
-      await sleep(500);
+      await sleep(650);
       const text = (document.querySelector('#view')?.textContent || '').replace(/\s+/g, ' ').trim();
       assert.ok(text.length > 20, `${route} should render visible content`);
       assert.equal(errors.length, before, `${route} should not raise runtime errors: ${errors.slice(before).join(' | ')}`);
     }
 
-    for (const section of ['appearance', 'profile', 'formats', 'notifications', 'security', 'backup', 'data', 'shortcuts', 'about']) {
+    for (const section of ['appearance', 'profile', 'formats', 'news', 'notifications', 'security', 'backup', 'sync', 'data', 'shortcuts', 'about']) {
       const before = errors.length;
       window.location.hash = `#/settings?section=${section}`;
       await sleep(400);
       const text = (document.querySelector('#view')?.textContent || '').replace(/\s+/g, ' ').trim();
       assert.ok(text.length > 20, `settings/${section} should render`);
-      assert.equal(errors.length, before, `settings/${section} should not raise runtime errors`);
+      assert.equal(errors.length, before, `settings/${section} should not raise runtime errors: ${errors.slice(before).join(' | ')}`);
     }
-
-    assert.deepEqual(errors, [], `no uncaught errors expected:\n${errors.join('\n')}`);
 
     window.location.hash = '#/settings?section=formats';
     await sleep(400);
@@ -147,6 +163,120 @@ test('the full Taskio app boots and every module renders without errors', { time
     window.location.hash = '#/settings?section=about';
     await sleep(400);
     assert.ok(document.querySelector('#view').textContent.includes('Shan Khalam'), 'About should credit the developer');
+    assert.ok(document.querySelector('#view').textContent.includes('2.0.1'), 'About should show the current version');
+
+    /* ------------------------- V2 module interactions ------------------------ */
+
+    // Notes: advanced formatting toolbar exists and Translate is opt-in with a clear error.
+    window.location.hash = '#/notes';
+    await sleep(650);
+    const noteToolbar = document.querySelector('#note-editor .editor-toolbar');
+    assert.ok(noteToolbar, 'notes editor should render its formatting toolbar');
+    for (const selector of [
+      '[data-cmd="bold"]', '[data-cmd="italic"]', '[data-cmd="underline"]',
+      '[data-cmd="insertUnorderedList"]', '[data-cmd="insertOrderedList"]',
+      '[data-cmd="justifyCenter"]', '[data-block="h1"]', '[data-block="h2"]', '#note-line-height',
+      '[data-action="translate"]',
+    ]) {
+      assert.ok(noteToolbar.querySelector(selector), `notes toolbar should include ${selector}`);
+    }
+    noteToolbar.querySelector('[data-action="translate"]').click();
+    await sleep(150);
+    const trError = document.querySelector('#tr-error');
+    const trRun = document.querySelector('[data-translate-run]');
+    assert.ok(trRun, 'translate dialog should open on demand');
+    assert.equal(trError.hidden, true, 'translation errors start hidden');
+    trRun.click();
+    await sleep(200);
+    assert.equal(trError.hidden, false, 'missing provider should show an explanatory error');
+    assert.match(trError.textContent, /Translation is optional and needs a provider/i);
+    document.querySelector('[data-cancel]')?.click();
+    await sleep(80);
+
+    // The removed planner route falls back safely instead of rendering a planner page.
+    window.location.hash = '#/planner';
+    await sleep(650);
+    assert.ok(!document.querySelector('.planner-board, #planner-print-preview'), 'planner page should be gone');
+    assert.ok(document.querySelector('.view-inner'), 'unknown routes should fall back to a working page');
+
+    // QR & Barcode: instant SVG previews for both tabs and a graceful invalid-barcode state.
+    window.location.hash = '#/qr';
+    await sleep(650);
+    assert.ok(document.querySelector('#gen-preview svg'), 'QR preview should render instantly');
+    document.querySelector('[data-gen-tab="barcode"]').click();
+    await sleep(150);
+    assert.ok(document.querySelector('#gen-preview svg'), 'default barcode preview should render');
+    const formatSelect = document.querySelector('#bc-format');
+    formatSelect.value = 'ean13';
+    formatSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await sleep(120);
+    const bcValue = document.querySelector('#bc-value');
+    bcValue.value = '123';
+    bcValue.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await sleep(180);
+    assert.match(document.querySelector('#gen-preview').textContent, /Invalid barcode value/i, 'invalid barcode should explain itself');
+
+    // Utility Prints: 45 templates, practical templates present, HR/People removed.
+    window.location.hash = '#/prints';
+    await sleep(650);
+    assert.equal(document.querySelectorAll('[data-template]').length, 45, 'all 45 templates should be listed');
+    const categoryLabels = [...document.querySelectorAll('[data-category]')].map((node) => node.textContent.trim());
+    assert.ok(!categoryLabels.includes('HR') && !categoryLabels.some((label) => /people/i.test(label)), 'HR/People categories should be removed');
+    const purchaseTemplate = document.querySelector('[data-template="purchase-list"]');
+    assert.ok(purchaseTemplate, 'Purchase List practical template should exist');
+    purchaseTemplate.click();
+    await sleep(150);
+    assert.match(document.querySelector('#fields-title').textContent, /Purchase List/);
+    assert.ok(document.querySelector('#print-fields [data-table="items"]'), 'practical template should render editable fields');
+
+    // Printable calendars live inside Utility Prints.
+    document.querySelector('[data-template="monthly-date-boxes"]').click();
+    await sleep(180);
+    assert.ok(document.querySelector('#paper-stage .paper'), 'calendar template should show a paper preview');
+    assert.ok(document.querySelectorAll('#paper-stage .date-box').length >= 28, 'monthly date-box planner should render date boxes');
+    document.querySelector('[data-template="monthly-calendar"]').click();
+    await sleep(180);
+    assert.equal(document.querySelectorAll('#paper-stage .cal-grid .cal-cell').length, 42, 'monthly calendar should render a six-week grid');
+    document.querySelector('[data-template="weekly-calendar"]').click();
+    await sleep(180);
+    assert.equal(document.querySelectorAll('#paper-stage .cal-week .cal-week-col').length, 7, 'weekly calendar should render seven day columns');
+    document.querySelector('[data-template="yearly-calendar"]').click();
+    await sleep(180);
+    assert.equal(document.querySelectorAll('#paper-stage .cal-mini-month').length, 12, 'yearly calendar should render twelve mini months');
+    assert.ok(document.querySelector('#paper-stage .paper[data-orient="landscape"]'), 'yearly calendar should default to landscape');
+    const yearField = document.querySelector('#print-fields [data-field="year"]');
+    assert.ok(yearField, 'yearly calendar should expose an editable year field');
+    yearField.value = '2030';
+    yearField.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await sleep(180);
+    assert.match(document.querySelector('#paper-stage').textContent, /2030/, 'editing the year should update the calendar preview');
+
+    // Settings: newspaper country/language/translation controls and sync defaults.
+    window.location.hash = '#/settings?section=news';
+    await sleep(400);
+    const countrySelect = document.querySelector('[data-setting="newsCountry"]');
+    const languageSelect = document.querySelector('[data-setting="newsLanguage"]');
+    assert.ok(countrySelect && languageSelect, 'news settings should render');
+    assert.ok([...countrySelect.options].some((option) => option.value === 'IN'), 'India should be a country option');
+    assert.deepEqual([...languageSelect.options].map((option) => option.textContent), ['English', 'Malayalam', 'Hindi']);
+    assert.ok(document.querySelector('[data-setting="newsProxy"]'), 'fallback proxy setting should exist');
+    assert.ok(document.querySelector('[data-setting="translateEndpoint"]'), 'translation endpoint setting should exist');
+
+    window.location.hash = '#/settings?section=sync';
+    await sleep(400);
+    assert.ok(document.querySelector('[data-sync-mode="offline"]').classList.contains('is-active'), 'sync should default to Offline Mode');
+    assert.equal(document.querySelector('[data-sync-action="now"]').disabled, true, 'manual sync is disabled while offline');
+    assert.deepEqual(
+      [...document.querySelectorAll('[data-sync-provider]')].map((button) => button.dataset.syncProvider),
+      ['google-drive', 'onedrive', 'dropbox'],
+      'all three optional sync providers should be offered'
+    );
+    document.querySelector('[data-sync-mode="online"]').click();
+    await sleep(150);
+    assert.equal(store.setting('syncMode'), 'offline', 'Online Mode must not enable without a connected provider');
+    assert.ok(document.querySelector('[data-sync-mode="offline"]').classList.contains('is-active'));
+
+    assert.deepEqual(errors, [], `no uncaught errors expected:\n${errors.join('\n')}`);
   } finally {
     window.Taskio?.store?.channel?.close?.();
     window.close();

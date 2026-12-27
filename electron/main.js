@@ -20,7 +20,7 @@ const HOST = 'taskio';
 const ALLOWED_STORES = new Set([
   'actions', 'expenses', 'accounts', 'budgets', 'todos', 'lists', 'boards',
   'notes', 'bookmarks', 'events', 'files', 'folders', 'vault', 'prints',
-  'activity', 'settings',
+  'activity', 'syncQueue', 'settings',
 ]);
 
 let mainWindow = null;

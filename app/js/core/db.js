@@ -7,7 +7,7 @@
    ========================================================================== */
 
 const DB_NAME = 'taskio';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const STORES = {
   actions: { indexes: { status: 'status', due: 'due', updatedAt: 'updatedAt' } },
@@ -25,6 +25,7 @@ export const STORES = {
   vault: { indexes: { type: 'type', folderId: 'folderId' } },
   prints: { indexes: { templateId: 'templateId', updatedAt: 'updatedAt' } },
   activity: { indexes: { at: 'at', module: 'module' } },
+  syncQueue: { indexes: { store: 'store', at: 'at' } },
   settings: { keyPath: 'key', indexes: {} },
 };
 

@@ -1,6 +1,6 @@
 # Taskio
 
-A private, offline-first, all-in-one productivity suite built with plain HTML, CSS and modern JavaScript. Taskio runs entirely on your device: there is no account, no server, no telemetry and no cloud sync.
+A private, offline-first, all-in-one productivity suite built with plain HTML, CSS and modern JavaScript. Taskio runs on your device: there is no account, no Taskio server and no telemetry. Cloud sync is optional and off by default; online extras (sync, news, radio, music and translation) connect only when you choose to use them.
 
 Designed and developed by **Shan Khalam**.
 
@@ -16,14 +16,26 @@ Designed and developed by **Shan Khalam**.
 | **Password Manager** | Encrypted credential vault with a master password, generator, strength meter, folders, rotation alerts, clipboard clearing and auto-lock. |
 | **To-Do** | Multiple lists, subtasks, priorities, tags, recurrence, reminders, calendar and list views. |
 | **Kanban Board** | Multiple boards, custom columns, drag-and-drop cards, checklists, labels, due dates and archiving. |
-| **Notes** | Rich-text editor with folders, tags, pinning, autosave, attachments and Markdown/TXT/HTML/PDF export. |
+| **Notes** | Rich editor with headings, alignment, indent, spacing, lists, checklist, highlight, code, tables, links and attachments; optional selection/whole-note Translate; folders, tags, pinning, autosave and Markdown/TXT/HTML/PDF export. |
 | **Bookmarks** | Folders, tags, favourites, favicon lookup, duplicate detection and HTML/JSON import-export. |
 | **Calendar Notes** | Month, week and day views; events, date notes, recurrence, colour categories and To-Do/Action integration. |
+| **Newspaper** | Public RSS headlines in grid, card or list layouts; country selected in Settings, in-section language selector (India starts with English, Malayalam and Hindi), cached offline reading. |
+| **Music Player** | Online radio stations plus audio-only YouTube where officially available; play/pause, previous/next, volume, seek (where supported), track info and clear errors. No copyrighted audio is downloaded or stored. |
+| **QR & Barcode** | Instant offline QR (versions 1–10, ECC L/M/Q/H) and barcode (Code 128, Code 39, EAN-13, EAN-8, UPC-A) generation with colours, sizes, presets and PNG/SVG/copy export. |
 | **FileBox** | A separately encrypted file safe with folders, drag-and-drop import, previews, recycle bin and encrypted backups. |
-| **Utility Prints** | 34 printable office templates across finance, HR, business, operations, planning, events and labels. |
-| **Settings** | Appearance, profile, regional formats, notifications, security, backup/restore, storage, shortcuts and about. |
+| **Utility Prints** | 45 editable printable templates across finance, business, planning, operations, events and labels — including Purchase List, Shopping List, Monthly Expense Tracker, Daily Expense List, Income Tracker, Budget Planner, To-Do List, Meeting Notes, Daily Task Sheet, Weekly Task Planner, Contact Information Sheet, Personal Information Form, Inventory Checklist and printable Monthly Calendar, Monthly Date-Box Planner, Weekly Calendar and Yearly Calendar. HR/People templates were removed in 2.0.1. |
+| **Settings** | Appearance, profile, regional formats, news & translation, notifications, security, backup/restore, optional cloud sync, storage, shortcuts and about. |
 
 Every visible control is wired up. There are no placeholder screens.
+
+### What is new in 2.0.1
+
+- **Dashboard Notes overflow fixed** — long titles, timestamps and narrow cards stay inside their widget without overlapping adjacent content.
+- **Notes advanced formatting and optional Translate** — alignment, indent/outdent, line spacing, highlight, H1–H3, clear formatting and undo/redo. Existing notes remain compatible (`formatVersion: 2` is added lazily on save). Translate runs only on explicit user action through the browser Translator API when available or a LibreTranslate-compatible endpoint configured in Settings.
+- **Utility & Prints restructured** — HR & People and its six templates are gone; 13 practical templates and four printable calendar layouts (Monthly Calendar, Monthly Date-Box Planner, Weekly Calendar and Yearly Calendar) were added and existing close templates kept (45 total), all editable, printable and PDF-exportable via the browser print dialog.
+- **New modules** — Newspaper, Music Player and QR & Barcode Generator. The Calendar & Task Planner page was removed; its printable date-box layout now lives in Utility Prints.
+- **Optional offline-first cloud sync** — Offline Mode is the default. Online Mode connects your own Google Drive, Microsoft OneDrive or Dropbox account via official OAuth 2.0 + PKCE and a private app folder, with pending offline changes, auto-sync on reconnect, stable-ID/timestamp merge with tombstones, conflict handling (`newest` or `keep-both`), and manual sync. Disconnecting or switching back to Offline Mode never deletes local data. No Taskio server or bundled credentials are involved; see [docs/cloud-sync.md](docs/cloud-sync.md).
+- **Safe upgrade** — the IndexedDB schema upgrades to version 2 by adding the `syncQueue` store without touching existing records; SQLite adds the same allowed store; all previous settings receive V2 defaults.
 
 ## Quick start (web)
 
@@ -141,7 +153,12 @@ Taskio/
 │   │   │   ├── icons.js       Inline SVG icon set
 │   │   │   ├── charts.js      Dependency-free SVG charts
 │   │   │   ├── search.js      Command palette and secure search providers
-│   │   │   └── backup.js      JSON/encrypted backup, restore, storage summary
+│   │   │   ├── backup.js      JSON/encrypted backup, restore, storage summary
+│   │   │   ├── qr.js          Dependency-free QR encoder and SVG renderer
+│   │   │   ├── barcode.js     Code 128/39, EAN-13/8 and UPC-A encoders
+│   │   │   ├── news.js        RSS catalogue, fetch, dedupe, offline cache
+│   │   │   ├── translate.js   Optional browser/LibreTranslate translation
+│   │   │   └── sync.js        Optional cloud sync engine and OAuth adapters
 │   │   └── modules/           One file per module
 │   └── assets/icons/          SVG and PNG app icons
 ├── electron/
@@ -184,6 +201,7 @@ Taskio/
 - Vaults auto-lock after inactivity (configurable) and can be locked instantly from the topbar, Settings, or the profile menu.
 - Copied passwords can be cleared from the clipboard automatically.
 - Backups are manual and portable. Encrypted `.taskio` backups use a separate passphrase and PBKDF2 + AES-256-GCM.
+- Optional cloud sync stores a `taskio-cloud-sync` v1 snapshot in your own provider's private app folder only after you connect it. OAuth tokens and client secrets stay in this browser's `localStorage`, are never synced and are not included in backups. If you enable sync, your app data (including encrypted vault/file ciphertext) leaves the device to that provider; Offline Mode remains the default.
 - There is **no recovery path** if a master password is lost. That is a deliberate consequence of never storing it.
 
 Read [docs/security.md](docs/security.md) for the full model and threat boundaries.
@@ -197,12 +215,12 @@ Use **Settings → Backup & restore** to download a plain JSON backup or an encr
 ## Testing
 
 ```bash
-npm test             # cryptography + headless app smoke tests
+npm test             # core, site, cryptography and headless app smoke tests
 npm run test:crypto  # crypto only
 npm run test:smoke   # boot every module in jsdom
 ```
 
-The smoke test bundles the real application, boots it against a fake IndexedDB, visits every module and every Settings section, and fails on uncaught runtime errors. The crypto tests cover vault creation, unlock, wrong passwords, tamper detection, byte encryption, encrypted backups, password generation and strength scoring.
+The smoke test bundles the real application, boots it against a fake IndexedDB, visits all 15 modules and every Settings section, and fails on uncaught runtime errors. Core unit tests cover QR/barcode generation, news parsing/dedupe, snapshot merge and conflict handling, translation provider behavior and Utility Prints template coverage. The crypto tests cover vault creation, unlock, wrong passwords, tamper detection, byte encryption, encrypted backups, password generation and strength scoring.
 
 For manual verification, serve the app and walk through [docs/testing.md](docs/testing.md).
 
@@ -215,6 +233,10 @@ Taskio targets current evergreen browsers: Chrome/Edge 100+, Firefox 100+, and S
 - Browser storage can be cleared by the browser or the user. Keep backups; use the desktop app or request persistent storage in **Settings → Storage & data** for stronger retention.
 - Printing uses the browser's print dialog. Choose “Save as PDF” to create a PDF.
 - Bookmark metadata fetching is best-effort and subject to the target site's CORS policy.
+- Newspaper feeds and Music Player stations depend on third-party public services. Direct RSS fetches can be blocked by CORS; configure a text proxy in Settings → News & translation if needed. Radio station availability varies and YouTube playback is audio-only only where the official embed supports it.
+- Cloud sync needs your own OAuth app client ID from Google Cloud, Microsoft Entra or Dropbox. Google web clients also need the client secret. Live sync cannot be exercised without those credentials and a network connection.
+- Notes translation is optional and only runs when a browser Translator API or LibreTranslate-compatible endpoint is available. It sends the translated passage only after you press Translate.
+- QR and barcode output was verified structurally; scan-test generated codes with your target devices before printing at scale.
 - Reminders are in-app while Taskio is open, plus optional browser notifications if permission is granted. There is no background push service.
 - The security implementation is careful and uses standard primitives, but this project has not undergone an independent security audit.
 

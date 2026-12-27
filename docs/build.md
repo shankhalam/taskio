@@ -220,13 +220,13 @@ For public distribution, build and notarise on macOS with the signing secrets be
 
 `.github/workflows/release.yml` builds installers on native runners and attaches them to a GitHub Release.
 
-1. Bump `version` in `package.json` and `VERSION` in `app/sw.js`.
+1. Bump `version` in `package.json`, the About version in `app/js/modules/settings.js`, `APP_VERSION` in `app/js/app.js`, `VERSION` in `app/sw.js`, and the website release/checksum copy in `index.html`.
 2. Commit the change.
 3. Tag and push:
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v2.0.1
+git push origin v2.0.1
 ```
 
 The workflow runs the tests first, then builds:

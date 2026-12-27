@@ -16,14 +16,25 @@ import {
 } from '../core/ui.js';
 import { applyTheme, applyAccent, ACCENTS } from '../core/theme.js';
 import { downloadBackup, parseBackupFile, applyBackup, storageSummary } from '../core/backup.js';
+import {
+  NEWS_COUNTRIES, DEFAULT_NEWS_PROXY, getNewsCountry, getNewsLanguage,
+} from '../core/news.js';
+import { hasBrowserTranslator } from '../core/translate.js';
+import {
+  SYNC_PROVIDERS, SYNC_STRATEGIES, getSyncState, onSyncStatus, syncNow, beginOAuth,
+  disconnectProvider, setOfflineMode, setOnlineMode, getProviderConfig,
+  defaultRedirectUri, isProviderConnected, saveStoredClientSecret,
+} from '../core/sync.js';
 
 const SECTIONS = [
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
   { id: 'profile', label: 'Profile', icon: 'user' },
   { id: 'formats', label: 'Formats & region', icon: 'globe' },
+  { id: 'news', label: 'News & translation', icon: 'newspaper' },
   { id: 'notifications', label: 'Notifications', icon: 'bell' },
   { id: 'security', label: 'Security', icon: 'shield' },
   { id: 'backup', label: 'Backup & restore', icon: 'database' },
+  { id: 'sync', label: 'Cloud sync', icon: 'cloud' },
   { id: 'data', label: 'Storage & data', icon: 'hard-drive' },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard' },
   { id: 'about', label: 'About Taskio', icon: 'info' },
@@ -76,9 +87,10 @@ const STORE_LABELS = {
   todos: 'Tasks', lists: 'Task lists', boards: 'Kanban boards', notes: 'Notes',
   bookmarks: 'Bookmarks', events: 'Calendar events', files: 'FileBox files', folders: 'Folders',
   vault: 'Vault records', prints: 'Print documents', activity: 'Activity entries', settings: 'Settings',
+  syncQueue: 'Sync queue',
 };
 
-const settingsState = { section: 'appearance', storage: null, permission: 'default' };
+const settingsState = { section: 'appearance', storage: null, permission: 'default', syncUnsub: null, syncProvider: '' };
 
 /* -------------------------------------------------------------------------- */
 /* Small markup helpers                                                        */
@@ -159,6 +171,8 @@ export async function renderSettings(view, ctx) {
 
   const activate = (section) => {
     if (!SECTIONS.some((item) => item.id === section)) section = 'appearance';
+    settingsState.syncUnsub?.();
+    settingsState.syncUnsub = null;
     settingsState.section = section;
     nav.querySelectorAll('[data-section]').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.section === section));
     try { history.replaceState(null, '', `#/settings?section=${section}`); } catch { /* ignore */ }
@@ -228,6 +242,41 @@ export async function renderSettings(view, ctx) {
             <div class="tiny subtle" style="margin-bottom:4px">Live preview</div>
             <div id="format-preview" style="font-size:13px">${escapeHtml(formatPreview())}</div>
           </div>
+        </div>
+      </section>`;
+    }
+
+    if (section === 'news') {
+      const country = getNewsCountry(store.setting('newsCountry') || 'IN');
+      const language = getNewsLanguage(country.code, store.setting('newsLanguage') || country.languages[0].code);
+      const browserTranslator = hasBrowserTranslator();
+      return `<section class="settings-section is-active">
+        <h2>News &amp; translation</h2>
+        <p>Choose your newspaper edition and optional translation provider. Feeds are fetched only when you open the Newspaper module.</p>
+        <div class="card card-pad">
+          ${row('Country', 'Edition used by the Newspaper module.', `<select class="select" data-setting="newsCountry">${NEWS_COUNTRIES.map((item) => `<option value="${escapeHtml(item.code)}" ${item.code === country.code ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select>`)}
+          <div class="setting-row">
+            <div class="setting-row-text"><strong>Language</strong><span>Languages available for the selected country.</span></div>
+            <div class="setting-row-control"><select class="select" data-setting="newsLanguage">${country.languages.map((item) => `<option value="${escapeHtml(item.code)}" ${item.code === language.code ? 'selected' : ''}>${escapeHtml(item.label)}</option>`).join('')}</select></div>
+          </div>
+          ${row('Default layout', 'How headlines are displayed in Newspaper.', select('newsLayout', [['grid', 'Grid'], ['cards', 'Cards'], ['list', 'List']], store.setting('newsLayout') || 'grid'))}
+          ${row('Auto-refresh', 'Refresh headlines while the Newspaper module is open.', toggle('newsAutoRefresh', store.setting('newsAutoRefresh')))}
+          <div class="setting-row" style="display:block">
+            <div class="setting-row-text" style="margin-bottom:8px"><strong>Fallback proxy</strong><span>Used only when the browser blocks a direct feed request (CORS). Keep <code>{url}</code> as the encoded feed placeholder. JSON and XML responses are supported; built-in public relays are tried if this one fails. Clear the field to disable all fallbacks.</span></div>
+            <input class="input" type="url" data-setting="newsProxy" value="${escapeHtml(store.setting('newsProxy') ?? DEFAULT_NEWS_PROXY)}" placeholder="https://api.rss2json.com/v1/api.json?rss_url={url}" />
+          </div>
+        </div>
+        <div class="card card-pad" style="margin-top:16px">
+          <div class="section-head" style="margin-bottom:8px">
+            <h3 style="font-size:13px">Translation</h3>
+            <span class="badge ${browserTranslator ? 'badge-success' : 'badge-neutral'}">${browserTranslator ? 'Browser translator available' : 'Endpoint optional'}</span>
+          </div>
+          <p class="muted" style="font-size:12px;line-height:1.6">Translation in Notes is optional and runs only when you press Translate. If your browser provides the built-in Translator API it is used first; otherwise Taskio can call a LibreTranslate-compatible endpoint that you configure here.</p>
+          <div class="grid grid-2" style="margin-top:12px">
+            <div class="field"><label for="translate-endpoint">LibreTranslate-compatible endpoint</label><input class="input" id="translate-endpoint" type="url" data-setting="translateEndpoint" value="${escapeHtml(store.setting('translateEndpoint') || '')}" placeholder="https://libretranslate.example.com" autocomplete="off" /></div>
+            <div class="field"><label for="translate-api-key">API key (optional)</label><input class="input" id="translate-api-key" type="password" data-setting="translateApiKey" value="${escapeHtml(store.setting('translateApiKey') || '')}" placeholder="Only if your endpoint requires one" autocomplete="off" /></div>
+          </div>
+          <p class="hint">The endpoint and key are stored on this device only and are not included in cloud sync. Nothing is sent to the endpoint unless you explicitly translate a passage.</p>
         </div>
       </section>`;
     }
@@ -307,10 +356,97 @@ export async function renderSettings(view, ctx) {
       </section>`;
     }
 
+    if (section === 'sync') {
+      const state = getSyncState();
+      const providerId = state.providerId || settingsState.syncProvider || 'google-drive';
+      settingsState.syncProvider = providerId;
+      const provider = SYNC_PROVIDERS[providerId] || SYNC_PROVIDERS['google-drive'];
+      const config = getProviderConfig(provider.id) || {};
+      const connected = Boolean(state.providerId && isProviderConnected(state.providerId));
+      const activeProvider = state.providerId ? SYNC_PROVIDERS[state.providerId] : null;
+      const statusLabel = state.mode !== 'online' ? 'Offline Mode' : connected ? 'Online Mode' : 'Online Mode · not connected';
+      const lastResult = state.lastResult;
+      const resultLine = lastResult && !state.lastError
+        ? `Last sync: ${Number(lastResult.added) || 0} added, ${Number(lastResult.updated) || 0} updated${Number(lastResult.removed) ? `, ${Number(lastResult.removed)} removed` : ''}${Number(lastResult.conflicts) ? `, ${Number(lastResult.conflicts)} conflict${Number(lastResult.conflicts) === 1 ? '' : 's'} resolved` : ''}${lastResult.pushed === false ? ' · already up to date' : ''}.`
+        : '';
+      return `<section class="settings-section is-active">
+        <h2>Cloud sync <span class="badge badge-neutral">Optional</span></h2>
+        <p>Taskio is offline-first. By default everything stays on this device. You can optionally connect your own cloud storage account to sync between devices.</p>
+        <div class="card card-pad">
+          <div class="sync-hero">
+            <span class="brand-mark" style="width:40px;height:40px">${icon('cloud', 22)}</span>
+            <div style="flex:1;min-width:200px">
+              <strong style="display:block;font-size:13.5px">${state.mode === 'online' ? 'Online Mode' : 'Offline Mode'}</strong>
+              <span class="tiny subtle">${state.mode === 'online' ? 'Changes sync to your connected provider when online.' : 'No sync requests are made. Local data stays untouched.'}</span>
+            </div>
+            <div class="segmented" role="tablist" aria-label="Sync mode">
+              <button data-sync-mode="offline" class="${state.mode !== 'online' ? 'is-active' : ''}" role="tab" aria-selected="${state.mode !== 'online'}">${icon('cloud-off', 14)} Offline</button>
+              <button data-sync-mode="online" class="${state.mode === 'online' ? 'is-active' : ''}" role="tab" aria-selected="${state.mode === 'online'}">${icon('cloud', 14)} Online</button>
+            </div>
+          </div>
+          <dl class="sync-status-grid">
+            <div class="sync-status-tile"><dt>Status</dt><dd>${escapeHtml(statusLabel)}</dd></div>
+            <div class="sync-status-tile"><dt>Provider</dt><dd>${activeProvider ? escapeHtml(activeProvider.label) : 'Not connected'}</dd></div>
+            <div class="sync-status-tile"><dt>Last sync</dt><dd>${state.lastSyncAt ? escapeHtml(fmtRelative(state.lastSyncAt)) : 'Never'}</dd></div>
+            <div class="sync-status-tile"><dt>Pending changes</dt><dd>${state.pending ? `<span class="sync-pending">${icon('clock', 13)} ${Number(state.pendingCount) || 1} waiting</span>` : 'None'}</dd></div>
+          </dl>
+          ${state.lastError ? `<div class="sync-error" role="alert">${icon('alert', 14)} ${escapeHtml(state.lastError)}</div>` : ''}
+          ${resultLine ? `<p class="tiny subtle" style="margin-top:10px">${escapeHtml(resultLine)}</p>` : ''}
+          <div class="sync-actions">
+            <button class="btn btn-primary btn-sm" data-sync-action="now" ${state.mode !== 'online' || !connected || state.running ? 'disabled' : ''}>${icon('refresh-cw', 14)} ${state.running ? 'Syncing…' : 'Sync now'}</button>
+            ${connected && activeProvider ? `<button class="btn btn-sm btn-danger-soft" data-sync-action="disconnect">${icon('log-out', 14)} Disconnect ${escapeHtml(activeProvider.label)}</button>` : ''}
+            <label class="row tiny" style="gap:7px;margin-left:auto;cursor:pointer">
+              <span>Auto-sync when online</span>
+              <span class="switch"><input type="checkbox" data-sync-pref="auto" ${state.auto ? 'checked' : ''} aria-label="Auto-sync when online" /><span class="track"></span></span>
+            </label>
+          </div>
+          <p class="sync-mode-note">${icon('shield-check', 13)} Disconnecting or switching to Offline Mode never deletes local data. Changes made offline are queued and merged the next time you sync. OAuth tokens and client secrets stay in this browser’s local storage only and are never included in backups or sync snapshots.</p>
+        </div>
+        <div class="card card-pad" style="margin-top:16px">
+          <h3 style="font-size:13px;margin-bottom:4px">Provider</h3>
+          <p class="muted" style="font-size:12px;line-height:1.6">Sync uses each provider’s official API with OAuth 2.0 + PKCE and a private app folder. No Taskio server is involved — you supply your own provider app client ID.</p>
+          <div class="sync-provider-grid" role="radiogroup" aria-label="Cloud provider">
+            ${Object.values(SYNC_PROVIDERS).map((item) => {
+              const isConnected = state.providerId === item.id && isProviderConnected(item.id);
+              const selected = item.id === provider.id;
+              return `<button class="sync-provider ${selected ? 'is-active' : ''}" data-sync-provider="${escapeHtml(item.id)}" role="radio" aria-checked="${selected}">
+                <span class="sp-icon">${icon(item.icon, 18)}</span>
+                <span style="min-width:0"><strong>${escapeHtml(item.label)}</strong><span>${isConnected ? 'Connected' : 'Not connected'}</span></span>
+                ${isConnected ? '<span class="badge badge-success" style="margin-left:auto">Connected</span>' : ''}
+              </button>`;
+            }).join('')}
+          </div>
+          <div class="sync-setup">
+            <div><strong style="font-size:12.5px">${escapeHtml(provider.label)} setup</strong><span class="tiny subtle" style="display:block;margin-top:3px;line-height:1.6">${escapeHtml(provider.setupHint)}</span></div>
+            <div class="grid grid-2">
+              <div class="field"><label for="sync-client-id">OAuth client ID *</label><input class="input" id="sync-client-id" data-sync-config="clientId" value="${escapeHtml(config.clientId || '')}" placeholder="Paste your client ID" autocomplete="off" /></div>
+              ${provider.secretOptional
+                ? `<div class="field"><label for="sync-client-secret">Client secret *</label><input class="input" id="sync-client-secret" type="password" data-sync-config="clientSecret" value="${escapeHtml(config.clientSecret || '')}" placeholder="Stored on this device only" autocomplete="off" /></div>`
+                : `<div class="field"><label for="sync-client-secret">Client secret</label><input class="input" id="sync-client-secret" type="password" value="Not required for ${escapeHtml(provider.label)} (PKCE)" disabled /></div>`}
+            </div>
+            <div class="field"><label for="sync-redirect">Redirect URI</label><input class="input" id="sync-redirect" data-sync-config="redirectUri" value="${escapeHtml(config.redirectUri || defaultRedirectUri())}" autocomplete="off" /><span class="hint">${escapeHtml(provider.redirectHint)}</span></div>
+            <div class="sync-actions" style="margin-top:2px">
+              <button class="btn btn-primary btn-sm" data-sync-action="connect">${icon('cloud', 14)} ${connected && state.providerId === provider.id ? 'Reconnect' : 'Save & connect'} ${escapeHtml(provider.label)}</button>
+              <a class="btn btn-sm" href="${escapeHtml(provider.consoleUrl)}" target="_blank" rel="noopener noreferrer">${icon('external-link', 13)} Provider console</a>
+            </div>
+          </div>
+        </div>
+        <div class="card card-pad" style="margin-top:16px">
+          <h3 style="font-size:13px;margin-bottom:6px">Merge preferences</h3>
+          ${row('Conflict handling', 'Used when the same record changed on two devices since the last sync.', select('syncConflict', SYNC_STRATEGIES.map((item) => [item.id, item.label]), store.setting('syncConflict') || 'newest'))}
+          <p class="hint" style="margin-top:8px">Records are matched across devices by permanent ID and last-modified time. Deletions use tombstones so removed items are not re-created by another device. Snapshot format: <code>taskio-cloud-sync</code> v1.</p>
+        </div>
+        <div class="card card-pad" style="margin-top:16px">
+          <h3 style="font-size:13px;margin-bottom:6px">What gets synced?</h3>
+          <p class="muted" style="font-size:12px;line-height:1.7">Actions, tasks, boards, notes, bookmarks, events, expenses, accounts, budgets, FileBox files, encrypted vault records and print documents. Vault and file contents stay encrypted. Sync preferences, OAuth tokens, device identity and local appearance settings are never uploaded.</p>
+        </div>
+      </section>`;
+    }
+
     if (section === 'data') {
       return `<section class="settings-section is-active">
         <h2>Storage & data</h2>
-        <p>Everything is stored locally using ${storageKind === 'sqlite' ? 'SQLite' : 'IndexedDB'}. No cloud, no telemetry, no account.</p>
+        <p>Everything is stored locally using ${storageKind === 'sqlite' ? 'SQLite' : 'IndexedDB'}. No telemetry, no account, and no sync unless you explicitly enable it.</p>
         <div class="card card-pad" id="storage-card">
           <div class="row-between" style="margin-bottom:8px"><strong style="font-size:13px">Local storage</strong><span class="badge badge-neutral">${storageKind === 'sqlite' ? 'SQLite' : 'IndexedDB'}</span></div>
           <div class="meter" style="height:7px"><span id="storage-meter-bar" style="width:0%"></span></div>
@@ -350,13 +486,13 @@ export async function renderSettings(view, ctx) {
       <div class="card card-pad">
         <div class="row" style="gap:14px;margin-bottom:16px">
           <span class="brand-mark" style="width:44px;height:44px">${icon('filebox', 26)}</span>
-          <div><strong style="display:block;font-size:16px">Taskio</strong><span class="tiny subtle">Version 1.0.0 · Productivity Suite</span></div>
+          <div><strong style="display:block;font-size:16px">Taskio</strong><span class="tiny subtle">Version 2.0.1 · Productivity Suite</span></div>
         </div>
         <div class="detail-grid" style="grid-template-columns:1fr 1fr;gap:12px">
           <div><dt>Developer</dt><dd>Shan Khalam</dd></div>
           <div><dt>Storage engine</dt><dd>${storageKind === 'sqlite' ? 'SQLite (desktop)' : 'IndexedDB (web)'}</dd></div>
           <div><dt>Offline ready</dt><dd id="offline-status">${navigator.onLine ? 'Online' : 'Offline'} · service worker</dd></div>
-          <div><dt>Data location</dt><dd>This device only</dd></div>
+          <div><dt>Data location</dt><dd>This device by default</dd></div>
           <div><dt>Telemetry</dt><dd>None</dd></div>
           <div><dt>Encryption</dt><dd>AES-256-GCM · PBKDF2</dd></div>
           <div><dt>Backups</dt><dd>Manual · portable</dd></div>
@@ -369,7 +505,7 @@ export async function renderSettings(view, ctx) {
       </div>
       <div class="card card-pad" style="margin-top:16px">
         <h3 style="font-size:13px;margin-bottom:6px">Privacy by design</h3>
-        <p class="muted" style="font-size:12px;line-height:1.7">Taskio does not create accounts, send analytics, or contact a server. Your data never leaves this device unless you export it yourself. Password Manager and FileBox contents are encrypted at rest; their master passwords are never stored anywhere.</p>
+        <p class="muted" style="font-size:12px;line-height:1.7">Taskio does not create accounts or send analytics. Optional online features — cloud sync, newspaper feeds, radio, music and translation — contact a server only when you choose to use them or configure them. Otherwise your data never leaves this device unless you export it yourself. Password Manager and FileBox contents are encrypted at rest; their master passwords are never stored anywhere.</p>
       </div>
       <p class="tiny subtle" style="margin-top:16px;text-align:center">Designed &amp; developed by Shan Khalam. © ${new Date().getFullYear()} Taskio.</p>
     </section>`;
@@ -425,6 +561,27 @@ export async function renderSettings(view, ctx) {
       };
       name?.addEventListener('change', save);
       email?.addEventListener('change', save);
+      return;
+    }
+
+    if (section === 'news') {
+      const countrySelect = content.querySelector('[data-setting="newsCountry"]');
+      countrySelect?.addEventListener('change', async () => {
+        const country = getNewsCountry(countrySelect.value);
+        await store.saveSettings({ newsCountry: country.code, newsLanguage: country.languages[0].code });
+        content.innerHTML = sectionMarkup('news');
+        mountSection('news');
+        toast(`News edition set to ${country.name} · ${country.languages[0].label}.`, { type: 'info' });
+      });
+      content.querySelectorAll('[data-setting]').forEach((control) => {
+        if (control === countrySelect) return;
+        control.addEventListener('change', async () => {
+          const key = control.dataset.setting;
+          const value = control.type === 'checkbox' ? control.checked : control.value.trim();
+          await store.saveSettings({ [key]: value });
+          toast(key.startsWith('news') ? 'News preference saved.' : 'Translation preference saved.', { type: 'info', duration: 1800 });
+        });
+      });
       return;
     }
 
@@ -517,6 +674,135 @@ export async function renderSettings(view, ctx) {
       });
       content.querySelector('[data-action="backup-encrypted"]')?.addEventListener('click', () => openEncryptedBackup(() => activate('backup')));
       content.querySelector('[data-action="restore"]')?.addEventListener('click', () => openRestore(() => activate('backup')));
+      return;
+    }
+
+    if (section === 'sync') {
+      const rerender = () => {
+        if (settingsState.section !== 'sync' || !content.isConnected) return;
+        content.innerHTML = sectionMarkup('sync');
+        mountSection('sync');
+      };
+      settingsState.syncUnsub?.();
+      settingsState.syncUnsub = onSyncStatus(() => rerender());
+
+      content.querySelectorAll('[data-sync-mode]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          try {
+            if (button.dataset.syncMode === 'offline') {
+              await setOfflineMode();
+              toast('Offline Mode enabled. Local data is unchanged.', { type: 'info' });
+              rerender();
+              return;
+            }
+            const current = getSyncState();
+            const activeId = current.providerId || settingsState.syncProvider;
+            if (!activeId || !isProviderConnected(activeId)) {
+              toast('Save your OAuth details and connect a provider before switching to Online Mode.', { type: 'warning' });
+              content.querySelector('#sync-client-id')?.focus();
+              return;
+            }
+            await setOnlineMode(activeId);
+            toast('Online Mode enabled. Use Sync now or let auto-sync run.', { type: 'success' });
+            rerender();
+          } catch (error) {
+            toastError(error, 'Could not change the sync mode.');
+          }
+        });
+      });
+
+      content.querySelectorAll('[data-sync-provider]').forEach((button) => {
+        button.addEventListener('click', () => {
+          settingsState.syncProvider = button.dataset.syncProvider;
+          rerender();
+        });
+      });
+
+      content.querySelectorAll('[data-sync-config]').forEach((control) => {
+        control.addEventListener('change', async () => {
+          const providerId = settingsState.syncProvider;
+          if (!providerId || !SYNC_PROVIDERS[providerId]) return;
+          if (control.dataset.syncConfig === 'clientSecret') {
+            saveStoredClientSecret(providerId, control.value.trim());
+            return;
+          }
+          const configs = { ...(store.setting('syncConfigs') || {}) };
+          configs[providerId] = {
+            ...(configs[providerId] || {}),
+            [control.dataset.syncConfig]: control.value.trim(),
+          };
+          await store.saveSettings({ syncConfigs: configs });
+        });
+      });
+
+      content.querySelector('[data-sync-pref="auto"]')?.addEventListener('change', async (event) => {
+        await store.saveSettings({ syncAuto: Boolean(event.target.checked) });
+        toast(event.target.checked ? 'Auto-sync enabled.' : 'Auto-sync paused. You can still sync manually.', { type: 'info', duration: 1800 });
+      });
+
+      content.querySelector('[data-setting="syncConflict"]')?.addEventListener('change', async (event) => {
+        await store.saveSettings({ syncConflict: event.target.value });
+        toast('Conflict preference saved.', { type: 'info', duration: 1800 });
+      });
+
+      content.querySelector('[data-sync-action="connect"]')?.addEventListener('click', async () => {
+        const providerId = settingsState.syncProvider;
+        if (!providerId || !SYNC_PROVIDERS[providerId]) return;
+        const clientId = content.querySelector('#sync-client-id')?.value.trim() || '';
+        const clientSecret = SYNC_PROVIDERS[providerId].secretOptional
+          ? (content.querySelector('#sync-client-secret')?.value.trim() || '')
+          : '';
+        const redirectUri = content.querySelector('#sync-redirect')?.value.trim() || defaultRedirectUri();
+        if (!clientId) {
+          toast('Enter the OAuth client ID from your provider app.', { type: 'warning' });
+          content.querySelector('#sync-client-id')?.focus();
+          return;
+        }
+        if (SYNC_PROVIDERS[providerId].secretOptional && !clientSecret) {
+          toast('Add the client secret from your provider app.', { type: 'warning' });
+          content.querySelector('#sync-client-secret')?.focus();
+          return;
+        }
+        try {
+          saveStoredClientSecret(providerId, clientSecret);
+          await store.saveSettings({
+            syncConfigs: { ...(store.setting('syncConfigs') || {}), [providerId]: { clientId, redirectUri } },
+          });
+          toast(`Redirecting to ${SYNC_PROVIDERS[providerId].label} to authorise access…`, { type: 'info', duration: 2500 });
+          await beginOAuth(providerId, { clientId, clientSecret, redirectUri });
+        } catch (error) {
+          toastError(error, 'Could not start the sign-in flow.');
+        }
+      });
+
+      content.querySelector('[data-sync-action="disconnect"]')?.addEventListener('click', async () => {
+        const current = getSyncState();
+        const label = SYNC_PROVIDERS[current.providerId]?.label || 'the provider';
+        const ok = await confirmDialog({
+          title: `Disconnect ${label}?`,
+          message: 'Local data stays on this device and Online Mode is turned off. Pending changes remain queued. You can reconnect at any time.',
+          confirmText: 'Disconnect',
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          await disconnectProvider();
+          toast(`${label} disconnected. Local data is unchanged.`, { type: 'success' });
+          rerender();
+        } catch (error) {
+          toastError(error, 'Could not disconnect the provider.');
+        }
+      });
+
+      content.querySelector('[data-sync-action="now"]')?.addEventListener('click', async () => {
+        try {
+          const report = await syncNow();
+          toast(`Sync complete — ${Number(report.added) || 0} added, ${Number(report.updated) || 0} updated${Number(report.conflicts) ? `, ${Number(report.conflicts)} conflict${Number(report.conflicts) === 1 ? '' : 's'} resolved` : ''}.`, { type: 'success' });
+          rerender();
+        } catch (error) {
+          toastError(error, 'Sync failed. Local data is unchanged.');
+        }
+      });
       return;
     }
 
@@ -662,6 +948,8 @@ export async function renderSettings(view, ctx) {
   return () => {
     document.removeEventListener('online', updateOnlineStatus);
     document.removeEventListener('offline', updateOnlineStatus);
+    settingsState.syncUnsub?.();
+    settingsState.syncUnsub = null;
   };
 }
 

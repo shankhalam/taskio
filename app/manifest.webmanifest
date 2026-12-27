@@ -1,7 +1,7 @@
 {
   "name": "Taskio — Productivity Suite",
   "short_name": "Taskio",
-  "description": "A private, offline-first productivity suite: actions, expenses, passwords, tasks, kanban, notes, bookmarks, calendar, secure files and office templates.",
+  "description": "A private, offline-first productivity suite: actions, expenses, passwords, tasks, kanban, rich notes, bookmarks and calendar, printable templates, newspaper, radio and music, QR and barcode tools, plus optional cloud sync.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

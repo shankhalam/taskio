@@ -7,7 +7,7 @@ npm install
 npm test
 ```
 
-`npm test` runs two suites with Node's built-in test runner:
+`npm test` runs the suites with Node's built-in test runner:
 
 ### `tests/crypto.test.mjs`
 
@@ -24,16 +24,30 @@ npm test
 
 Tests use a reduced PBKDF2 iteration count for speed. Production vaults use 310,000 iterations.
 
+### `tests/core.test.mjs`
+
+- QR encoder (versions/ECC/masks, SVG output, validation)
+- Barcode encoders (Code 128, Code 39, EAN-13, EAN-8, UPC-A, check digits, validation)
+- News feed URL building, proxy fallback, canonical URLs, dedupe and sorting
+- Cloud sync snapshot merge: newest vs keep-both, tombstones and no duplicates
+- Translate provider selection and explanatory errors when unavailable
+- Utility Prints template coverage (removed HR/People, required practical templates, unique ids)
+
 ### `tests/smoke.test.mjs`
 
 The smoke test:
 
 1. Bundles the real `app/js/app.js` with esbuild (in memory).
 2. Boots it in jsdom with a fake IndexedDB, Web Crypto, clipboard and notification stubs.
-3. Asserts the shell, navigation and first-run seed data exist.
-4. Visits every module: dashboard, actions, to-dos, Kanban, notes, bookmarks, calendar, expenses, passwords, FileBox, prints and settings.
-5. Visits every Settings section.
-6. Fails on any uncaught error or unhandled rejection.
+3. Asserts the shell, navigation (15 modules), `window.Taskio.version === '2.0.1'` and first-run seed data exist.
+4. Visits every module: dashboard, actions, to-dos, Kanban, notes, bookmarks, calendar, newspaper, music, qr, expenses, passwords, FileBox, prints and settings, and checks the removed planner route falls back safely.
+5. Visits every Settings section including News & translation and Cloud sync.
+6. Exercises Notes advanced toolbar/translate modal, QR/barcode rendering, Utility Prints template switching and calendar previews, and Dashboard notes overflow hooks.
+7. Fails on any uncaught error or unhandled rejection.
+
+### `tests/site.test.mjs`
+
+Checks the standalone download page, artifact links, self-containment, V2.0.1 copy and the GitHub Pages staging script.
 
 Run one suite at a time:
 
@@ -48,7 +62,7 @@ Serve the app with `python3 -m http.server 8080` and open `http://localhost:8080
 
 ### Shell and navigation
 
-- [ ] Sidebar navigation reaches all 12 screens.
+- [ ] Sidebar navigation reaches all 15 screens; the removed Calendar & Task Planner page is not present anywhere.
 - [ ] Active item updates and the page title changes.
 - [ ] `Ctrl/⌘ + K` opens search; results navigate to the right record.
 - [ ] Quick add opens the correct create dialog for each item type.
@@ -89,6 +103,9 @@ Serve the app with `python3 -m http.server 8080` and open `http://localhost:8080
 - [ ] Create a note, edit the title and body, and wait for “Saved”.
 - [ ] Reload and confirm the note persisted.
 - [ ] Bold/italic/underline/list/quote/code/table commands work.
+- [ ] Heading, alignment, indent/outdent, line spacing, highlight, clear formatting and undo/redo work.
+- [ ] Translate opens on selection and whole-note; provider availability/error messaging is clear; inserting/replacing produces safe sanitized HTML.
+- [ ] Existing V1 notes open unchanged after upgrade; saving adds `formatVersion: 2`.
 - [ ] Folders, tags, pinning and colour persist.
 - [ ] Export Markdown, TXT, HTML and PDF/print.
 - [ ] Switching notes flushes pending autosave.
@@ -143,7 +160,9 @@ Serve the app with `python3 -m http.server 8080` and open `http://localhost:8080
 
 ### Utility Prints
 
-- [ ] Every category and template opens without errors.
+- [ ] No HR/People category or templates remain.
+- [ ] Every category and template opens without errors (45 templates), including the 13 practical templates (Purchase List, Shopping List, Monthly Expense Tracker, Daily Expense List, Income Tracker, Budget Planner, To-Do List, Meeting Notes, Daily Task Sheet, Weekly Task Planner, Contact Information Sheet, Personal Information Form, Inventory Checklist) and four printable calendars (Monthly Calendar, Monthly Date-Box Planner, Weekly Calendar, Yearly Calendar).
+- [ ] Calendar templates update month/year/week-start and focus fields in the preview; the date-box planner prints in two columns, the weekly calendar shows seven day columns and the yearly calendar shows twelve mini months.
 - [ ] Edit brand fields and template-specific fields; the preview updates.
 - [ ] Add/remove repeating table rows; totals recalculate.
 - [ ] Switch A4/A5 and portrait/landscape.
@@ -165,6 +184,24 @@ Serve the app with `python3 -m http.server 8080` and open `http://localhost:8080
 - [ ] Request persistent storage reports the browser result.
 - [ ] Clear activity log and reset all data require confirmation.
 - [ ] Shortcut list and privacy details open.
+
+### Newspaper, Music, QR
+
+- [ ] The removed `#/planner` route falls back to Dashboard and no sidebar/search entry exists for Calendar & Task Planner.
+- [ ] Newspaper country/language changes from Settings and language selector refresh headlines; grid/cards/list switch; loading, empty, cached offline and error/retry states; dedupe headlines.
+- [ ] Music Player plays/stops radio, handles unavailable streams with a clear error, supports volume and track info; YouTube tab embeds official privacy-enhanced player where network allows and explains unsupported actions.
+- [ ] QR generation updates live for text/Wi-Fi/contact presets; QR and barcode formats validate input; colours/sizes apply; PNG/SVG downloads work; scan-test on a phone.
+- [ ] Notes Dashboard card stays inside its bounds with long titles, timestamps and narrow viewports.
+
+### Cloud sync (optional; requires OAuth app credentials)
+
+- [ ] Default mode is Offline; Settings → Cloud sync shows provider not connected and no sync requests are made.
+- [ ] Entering invalid/missing OAuth config shows clear validation; redirect URI is displayed.
+- [ ] Google Drive / OneDrive / Dropbox OAuth PKCE flow completes and returns to Settings → Cloud sync with a success toast.
+- [ ] Manual sync pushes/pulls snapshot; second device merges without duplicates; deletions propagate via tombstones.
+- [ ] Offline changes show pending count and auto-sync on reconnect; conflict strategy `newest` and `keep-both` behave as described.
+- [ ] Switching to Offline Mode or disconnecting never deletes local data; tokens removed from localStorage on disconnect.
+- [ ] OAuth tokens/client secrets are absent from backups and sync snapshots.
 
 ### Security and storage
 

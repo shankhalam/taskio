@@ -1,0 +1,105 @@
+# Optional cloud sync
+
+Taskio is offline-first. **Offline Mode is the default** and makes no sync requests. Cloud sync is an opt-in layer built on each provider's official API, OAuth 2.0 Authorization Code + PKCE and a private app folder. There is no Taskio sync server and no bundled OAuth credentials.
+
+## Modes and guarantees
+
+| Mode | Behaviour |
+| --- | --- |
+| **Offline Mode** (default) | No provider is contacted. Local data is unchanged. Pending changes and tombstones are still tracked so a later sync can merge them. |
+| **Online Mode** | With a connected provider, local changes are queued and auto-synced (when auto-sync is on and the browser is online). Manual **Sync now** is always available. |
+
+- Switching to Offline Mode or disconnecting **never deletes local data**.
+- Disconnecting clears that provider's token and client secret from `localStorage`, turns Online Mode off, and keeps pending changes queued.
+- OAuth access/refresh tokens and client secrets live only in `localStorage` (`taskio:sync-token:<provider>`, `taskio:sync-secret:<provider>`). They are never written to IndexedDB/SQLite, included in backups, or uploaded inside a sync snapshot.
+- If sync fails (offline, expired session, provider error), local data stays as it is, the error is shown in **Settings → Cloud sync**, and pending changes remain queued for the next attempt.
+
+## Supported providers
+
+| Provider | Scope | Where the snapshot is stored | What you need |
+| --- | --- | --- | --- |
+| **Google Drive** | `https://www.googleapis.com/auth/drive.appdata` | Hidden `appDataFolder` as `taskio-sync.json` | OAuth 2.0 Web application client ID **and client secret**; enable the Google Drive API; add the app URL as an authorised redirect URI. |
+| **Microsoft OneDrive** | `offline_access Files.ReadWrite.AppFolder` | App folder (`special/approot`) as `taskio-sync.json` | Entra app registration with a **Single-page application (SPA)** redirect URI and the Application (client) ID. No client secret. |
+| **Dropbox** | `files.content.read files.content.write` | App folder as `/taskio-sync.json` | Dropbox app with **App folder** access (configured in the Dropbox app console) and the App key. No app secret (PKCE). |
+
+The redirect URI shown in Settings defaults to the current app URL without hash/query (for example `https://user.github.io/taskio/app/`). It must exactly match the redirect URI registered with the provider.
+
+### Connecting
+
+1. Open **Settings → Cloud sync**.
+2. Pick a provider card and paste your own OAuth client ID (and client secret for Google Drive).
+3. Confirm the redirect URI, then choose **Save & connect**. You are redirected to the provider to authorise access.
+4. On return, Taskio completes the PKCE token exchange, stores the token/secret in `localStorage`, enables Online Mode and schedules a sync. Errors are shown as a toast and in Settings.
+
+If you revoke access in the provider's console, disconnect and reconnect in Taskio.
+
+## Snapshot format
+
+One JSON file per provider account, format `taskio-cloud-sync` version 1:
+
+```json
+{
+  "format": "taskio-cloud-sync",
+  "version": 1,
+  "updatedAt": "2026-12-26T10:00:00.000Z",
+  "deviceId": "device_…",
+  "data": {
+    "actions": [],
+    "expenses": [],
+    "accounts": [],
+    "budgets": [],
+    "todos": [],
+    "lists": [],
+    "boards": [],
+    "notes": [],
+    "bookmarks": [],
+    "events": [],
+    "vault": [],
+    "folders": [],
+    "prints": [],
+    "files": [],
+    "settings": [{ "key": "currency", "value": "USD", "updatedAt": "2026-12-26T09:00:00.000Z" }]
+  },
+  "deleted": {
+    "notes": { "note_abc": "2026-12-25T12:00:00.000Z" }
+  }
+}
+```
+
+Included collections: actions, expenses, accounts, budgets, todos, lists, boards, notes, bookmarks, events, vault, folders, prints and files.
+
+Portable settings synced separately from device/appearance preferences: `userName`, `userEmail`, `dateFormat`, `timeFormat`, `currency`, `locale`, `weekStart`, `notifications`, `dueReminders`, `budgetAlerts`, `clipboardClear`, `vaultAutoLock`, `fileboxAutoLock`, `vaultMeta`, `fileboxMeta`, `newsCountry`, `newsLanguage`, `newsLayout`, `newsAutoRefresh`, `musicVolume`.
+
+Never synced: OAuth tokens, client secrets, translation endpoint and API key (`translateEndpoint`, `translateApiKey`), sync configuration/preferences, device ID, appearance settings, tombstones (tombstones travel as `deleted`, not as local settings), activity log (`activity`) and the local `syncQueue` store.
+
+Vault and FileBox records are uploaded in their existing encrypted form. Master passwords and derived keys never leave the device.
+
+## Merge model
+
+`mergeSnapshots(local, remote, { strategy })` in `app/js/core/sync.js` is a pure function, so it is covered by unit tests.
+
+- Records are matched by stable `id` (settings by `key`).
+- Each record carries `updatedAt`/`createdAt`; the newer edit wins by default.
+- Deletions are recorded as per-record **tombstones** (`deleted[collection][id] = timestamp`). A tombstone removes a record when its timestamp is at least as new as the record; a newer re-creation survives.
+- If the same ID changed differently on both devices, it is counted as a conflict. With `newest` (default) the newer edit wins. With `keep-both`, the losing non-settings record is preserved as a duplicate copy with a new ID (`…-conflict-<hash>`) and a `(conflict copy <hash>)` suffix in its title/name.
+- If both sides are identical, no conflict is counted.
+
+Each sync performs: flush tombstones → ensure a valid access token (refreshing when needed) → pull remote snapshot → build local snapshot → merge → push when merged data differs from remote → apply merged snapshot locally → clear pending state → record `syncLastAt`, result stats and any error.
+
+## Pending changes and auto-sync
+
+- Local changes to synced collections and portable settings mark a pending flag and increment a pending counter in `localStorage` (`taskio:sync-pending`). The pending count is shown in **Settings → Cloud sync**.
+- Deletions are queued as tombstones before upload.
+- When Online Mode is active, auto-sync is on, a provider is connected and the browser is online, changes schedule a debounced sync. Reconnecting fires an immediate scheduled sync.
+- Boot with Online Mode + a connected provider schedules a sync. Sync never runs in Offline Mode.
+
+## Testing and limitations
+
+- Pure merge/tombstone/conflict logic is covered by `tests/core.test.mjs`.
+- OAuth and provider API calls need real developer credentials and network access; they are intentionally not exercised by automated tests.
+- Each provider stores one snapshot file, so sync is eventually consistent rather than a real-time CRDT. The merge is lossless for distinct IDs and keeps a conflict copy when `keep-both` is selected.
+- Browser-only OAuth redirects require the app to be registered with an exact redirect URI. Desktop builds also perform OAuth in the renderer window; register the same redirect origin used by the app.
+
+## Disabling or removing sync
+
+Open **Settings → Cloud sync → Offline** to stop network sync while keeping local data and pending changes. **Disconnect** additionally removes the provider's token and client secret and turns Offline Mode on. No local records are removed by either action. To delete provider-side data, remove `taskio-sync.json` from the app folder in your provider's console.

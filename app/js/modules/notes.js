@@ -11,6 +11,9 @@ import {
   uid, downloadText, truncate, debounce, fmtDateTime, todayISO,
 } from '../core/utils.js';
 import { openModal, confirmDialog, toast, toastError, emptyState, promptDialog } from '../core/ui.js';
+import {
+  TRANSLATE_LANGUAGES, languageLabel, hasBrowserTranslator, translateText, textToNoteHtml,
+} from '../core/translate.js';
 
 const state = {
   selectedId: null,
@@ -77,6 +80,7 @@ export async function renderNotes(view, ctx) {
 
   const listEl = root.querySelector('#note-list');
   const editorEl = root.querySelector('#note-editor');
+  let flushEditor = async () => {};
 
   const renderList = () => {
     const items = visibleNotes();
@@ -115,24 +119,46 @@ export async function renderNotes(view, ctx) {
         <button class="icon-btn danger" data-action="delete" aria-label="Delete note" title="Delete">${icon('trash', 17)}</button>
       </div>
       <div class="editor-toolbar" role="toolbar" aria-label="Text formatting">
-        <button class="icon-btn" data-cmd="bold" title="Bold (Ctrl+B)">${icon('bold', 15)}</button>
-        <button class="icon-btn" data-cmd="italic" title="Italic (Ctrl+I)">${icon('italic', 15)}</button>
-        <button class="icon-btn" data-cmd="underline" title="Underline">${icon('underline', 15)}</button>
-        <button class="icon-btn" data-cmd="strikeThrough" title="Strikethrough">${icon('strikethrough', 15)}</button>
+        <button class="icon-btn" data-cmd="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${icon('rotate-ccw', 15)}</button>
+        <button class="icon-btn" data-cmd="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${icon('rotate', 15)}</button>
         <span class="tb-sep"></span>
+        <button class="icon-btn" data-cmd="bold" title="Bold (Ctrl+B)" aria-label="Bold">${icon('bold', 15)}</button>
+        <button class="icon-btn" data-cmd="italic" title="Italic (Ctrl+I)" aria-label="Italic">${icon('italic', 15)}</button>
+        <button class="icon-btn" data-cmd="underline" title="Underline (Ctrl+U)" aria-label="Underline">${icon('underline', 15)}</button>
+        <button class="icon-btn" data-cmd="strikeThrough" title="Strikethrough" aria-label="Strikethrough">${icon('strikethrough', 15)}</button>
+        <button class="icon-btn" data-action="highlight" title="Highlight text" aria-label="Highlight text">${icon('highlighter', 15)}</button>
+        <span class="tb-sep"></span>
+        <button class="icon-btn" data-block="h1" title="Heading 1" aria-label="Heading 1">H1</button>
         <button class="icon-btn" data-block="h2" title="Heading 2">H2</button>
         <button class="icon-btn" data-block="h3" title="Heading 3">H3</button>
         <button class="icon-btn" data-block="p" title="Paragraph">¶</button>
         <span class="tb-sep"></span>
-        <button class="icon-btn" data-cmd="insertUnorderedList" title="Bullet list">${icon('list', 15)}</button>
-        <button class="icon-btn" data-cmd="insertOrderedList" title="Numbered list">${icon('list-ordered', 15)}</button>
+        <button class="icon-btn" data-cmd="insertUnorderedList" title="Bullet list" aria-label="Bullet list">${icon('list', 15)}</button>
+        <button class="icon-btn" data-cmd="insertOrderedList" title="Numbered list" aria-label="Numbered list">${icon('list-ordered', 15)}</button>
         <button class="icon-btn" data-action="checklist" title="Checklist">${icon('check-square', 15)}</button>
-        <button class="icon-btn" data-action="quote" title="Quote">${icon('quote', 15)}</button>
-        <button class="icon-btn" data-action="code" title="Code block">${icon('code', 15)}</button>
+        <button class="icon-btn" data-cmd="indent" title="Increase indent" aria-label="Increase indent">${icon('indent', 15)}</button>
+        <button class="icon-btn" data-cmd="outdent" title="Decrease indent" aria-label="Decrease indent">${icon('outdent', 15)}</button>
         <span class="tb-sep"></span>
+        <button class="icon-btn" data-cmd="justifyLeft" title="Align left" aria-label="Align left">${icon('align-left', 15)}</button>
+        <button class="icon-btn" data-cmd="justifyCenter" title="Align centre" aria-label="Align centre">${icon('align-center', 15)}</button>
+        <button class="icon-btn" data-cmd="justifyRight" title="Align right" aria-label="Align right">${icon('align-right', 15)}</button>
+        <button class="icon-btn" data-cmd="justifyFull" title="Justify" aria-label="Justify">${icon('align-justify', 15)}</button>
+        <select class="select tb-select" id="note-line-height" title="Line spacing" aria-label="Line spacing">
+          <option value="">Spacing</option>
+          <option value="1.2">1.2</option>
+          <option value="1.5">1.5</option>
+          <option value="1.8">1.8</option>
+          <option value="2">2.0</option>
+        </select>
+        <span class="tb-sep"></span>
+        <button class="icon-btn" data-block="blockquote" title="Quote">${icon('quote', 15)}</button>
+        <button class="icon-btn" data-action="code" title="Code block">${icon('code', 15)}</button>
         <button class="icon-btn" data-action="link" title="Insert link">${icon('link', 15)}</button>
         <button class="icon-btn" data-action="table" title="Insert table">${icon('table', 15)}</button>
         <button class="icon-btn" data-action="attach" title="Attach a file">${icon('paperclip', 15)}</button>
+        <span class="tb-sep"></span>
+        <button class="icon-btn" data-action="clear-format" title="Clear formatting" aria-label="Clear formatting">${icon('remove-formatting', 15)}</button>
+        <button class="btn btn-sm btn-ghost" data-action="translate" title="Translate selection or whole note">${icon('translate', 14)} Translate</button>
         <span class="push"></span>
         <span class="tiny subtle" id="word-count">${wordCount(note.content)}</span>
       </div>
@@ -154,31 +180,12 @@ export async function renderNotes(view, ctx) {
 
     const content = editorEl.querySelector('#note-content');
     const title = editorEl.querySelector('#note-title');
-
-    const save = debounce(async () => {
-      const current = store.get('notes', state.selectedId);
-      if (!current) return;
-      syncCheckboxes();
-      const updated = {
-        ...current,
-        title: title.value.trim(),
-        content: sanitizeHtml(content.innerHTML),
-        folder: editorEl.querySelector('#note-folder').value,
-        tags: editorEl.querySelector('#note-tags').value.split(',').map((t) => t.trim()).filter(Boolean),
-        color: editorEl.querySelector('#note-color').value,
-      };
-      const stateEl = editorEl.querySelector('#save-state');
-      if (stateEl) stateEl.innerHTML = '<span class="spinner" style="width:10px;height:10px;border-width:1.5px"></span> Saving…';
-      try {
-        await store.save('notes', updated);
-        state.dirty = false;
-        if (stateEl) stateEl.innerHTML = `${icon('check', 11)} Saved`;
-        const wc = editorEl.querySelector('#word-count');
-        if (wc) wc.textContent = wordCount(updated.content);
-      } catch (error) {
-        toastError(error);
-      }
-    }, 700);
+    const folderField = editorEl.querySelector('#note-folder');
+    const tagsField = editorEl.querySelector('#note-tags');
+    const colorField = editorEl.querySelector('#note-color');
+    const noteId = note.id;
+    let writeChain = Promise.resolve();
+    let editVersion = 0;
 
     const syncCheckboxes = () => {
       content.querySelectorAll('input[type="checkbox"]').forEach((box) => {
@@ -187,22 +194,73 @@ export async function renderNotes(view, ctx) {
       });
     };
 
+    const captureNote = () => {
+      const current = store.get('notes', noteId);
+      if (!current) return null;
+      syncCheckboxes();
+      return {
+        ...current,
+        id: noteId,
+        title: title.value.trim(),
+        content: sanitizeHtml(content.innerHTML),
+        folder: folderField.value,
+        tags: tagsField.value.split(',').map((t) => t.trim()).filter(Boolean),
+        color: colorField.value,
+        formatVersion: 2,
+      };
+    };
+
+    const persist = () => {
+      const updated = captureNote();
+      if (!updated) return writeChain;
+      const versionAtSave = editVersion;
+      const stateEl = editorEl.querySelector('#save-state');
+      if (stateEl?.isConnected) stateEl.innerHTML = '<span class="spinner" style="width:10px;height:10px;border-width:1.5px"></span> Saving…';
+      writeChain = writeChain.then(async () => {
+        const current = store.get('notes', noteId);
+        if (!current) return;
+        await store.save('notes', { ...updated, id: noteId, createdAt: current.createdAt || updated.createdAt });
+        if (state.selectedId === noteId && versionAtSave === editVersion && editorEl.contains(content)) {
+          state.dirty = false;
+          const liveState = editorEl.querySelector('#save-state');
+          if (liveState) liveState.innerHTML = `${icon('check', 11)} Saved`;
+          const wc = editorEl.querySelector('#word-count');
+          if (wc) wc.textContent = wordCount(updated.content);
+        }
+      }).catch((error) => {
+        toastError(error);
+      });
+      return writeChain;
+    };
+
+    const save = debounce(persist, 700);
+    const flushSave = async () => {
+      save.cancel();
+      await persist();
+    };
+    flushEditor = flushSave;
+
     const onEdit = () => {
+      editVersion += 1;
       state.dirty = true;
       const stateEl = editorEl.querySelector('#save-state');
       if (stateEl) stateEl.textContent = 'Editing…';
       save();
     };
 
+    const flushIfDirty = () => { if (state.dirty) flushSave().catch(() => {}); };
     title.addEventListener('input', onEdit);
     content.addEventListener('input', onEdit);
-    editorEl.querySelector('#note-folder').addEventListener('change', onEdit);
-    editorEl.querySelector('#note-tags').addEventListener('input', onEdit);
-    editorEl.querySelector('#note-color').addEventListener('change', onEdit);
+    folderField.addEventListener('change', onEdit);
+    tagsField.addEventListener('input', onEdit);
+    colorField.addEventListener('change', onEdit);
 
     // Save on blur so switching notes never loses the last keystrokes.
-    content.addEventListener('blur', () => save.flush());
-    title.addEventListener('blur', () => save.flush());
+    content.addEventListener('blur', flushIfDirty);
+    title.addEventListener('blur', flushIfDirty);
+    folderField.addEventListener('blur', flushIfDirty);
+    tagsField.addEventListener('blur', flushIfDirty);
+    colorField.addEventListener('blur', flushIfDirty);
 
     editorEl.querySelector('.editor-toolbar').addEventListener('mousedown', (event) => {
       // Keep the selection in the editor when using the toolbar.
@@ -213,30 +271,103 @@ export async function renderNotes(view, ctx) {
       const button = event.target.closest('button');
       if (!button) return;
       content.focus();
+
+      const runCommand = (cmd, value = null) => {
+        if (typeof document.execCommand !== 'function') return false;
+        try { return document.execCommand(cmd, false, value); } catch { return false; }
+      };
+      const runStyled = (cmd, value = null) => {
+        runCommand('styleWithCSS', true);
+        const ok = runCommand(cmd, value);
+        runCommand('styleWithCSS', false);
+        return ok;
+      };
       if (button.dataset.cmd) {
-        document.execCommand(button.dataset.cmd, false, null);
+        const cmd = button.dataset.cmd;
+        if (['justifyLeft', 'justifyCenter', 'justifyRight', 'justifyFull', 'indent', 'outdent'].includes(cmd)) runStyled(cmd);
+        else runCommand(cmd);
       } else if (button.dataset.block) {
-        document.execCommand('formatBlock', false, `<${button.dataset.block}>`);
+        runCommand('formatBlock', false, `<${button.dataset.block}>`);
       } else if (button.dataset.action === 'checklist') {
-        document.execCommand('insertHTML', false, '<ul><li><input type="checkbox"> List item</li></ul><p><br></p>');
-      } else if (button.dataset.action === 'quote') {
-        document.execCommand('formatBlock', false, '<blockquote>');
+        runCommand('insertHTML', false, '<ul><li><input type="checkbox"> List item</li></ul><p><br></p>');
       } else if (button.dataset.action === 'code') {
-        document.execCommand('insertHTML', false, '<pre><code>code goes here</code></pre><p><br></p>');
+        runCommand('insertHTML', false, '<pre><code>code goes here</code></pre><p><br></p>');
+      } else if (button.dataset.action === 'highlight') {
+        const ok = runStyled('hiliteColor', '#ffe58a');
+        if (!ok) {
+          const selection = window.getSelection();
+          if (selection && selection.rangeCount && !selection.isCollapsed && content.contains(selection.anchorNode)) {
+            const range = selection.getRangeAt(0);
+            const mark = document.createElement('mark');
+            try {
+              range.surroundContents(mark);
+            } catch {
+              mark.append(range.extractContents());
+              range.insertNode(mark);
+            }
+            selection.removeAllRanges();
+            const next = document.createRange();
+            next.selectNodeContents(mark);
+            selection.addRange(next);
+          }
+        }
+      } else if (button.dataset.action === 'clear-format') {
+        runCommand('removeFormat');
+        const selection = window.getSelection();
+        const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+        if (range && content.contains(range.commonAncestorContainer)) {
+          content.querySelectorAll('[style]').forEach((el) => {
+            try { if (range.intersectsNode(el)) el.removeAttribute('style'); } catch { /* ignore */ }
+          });
+        }
       } else if (button.dataset.action === 'link') {
         const url = await promptDialog({ title: 'Insert link', label: 'URL', placeholder: 'https://example.com', type: 'url' });
-        if (url) document.execCommand('createLink', false, url);
+        if (url) runCommand('createLink', false, url);
       } else if (button.dataset.action === 'table') {
         const rows = Array.from({ length: 3 }, () => `<tr>${'<td>&nbsp;</td>'.repeat(3)}</tr>`).join('');
-        document.execCommand('insertHTML', false, `<table><thead><tr><th>Column</th><th>Column</th><th>Column</th></tr></thead><tbody>${rows}</tbody></table><p><br></p>`);
+        runCommand('insertHTML', false, `<table><thead><tr><th>Column</th><th>Column</th><th>Column</th></tr></thead><tbody>${rows}</tbody></table><p><br></p>`);
       } else if (button.dataset.action === 'attach') {
         editorEl.querySelector('#note-file').click();
+        return;
+      } else if (button.dataset.action === 'translate') {
+        const selection = window.getSelection();
+        let savedRange = null;
+        if (selection && selection.rangeCount) {
+          const range = selection.getRangeAt(0);
+          if (content.contains(range.commonAncestorContainer)) savedRange = range.cloneRange();
+        }
+        openTranslateModal(store.get('notes', state.selectedId), content, savedRange, () => {
+          onEdit();
+          save.flush();
+        });
+        return;
       }
+      onEdit();
+    });
+
+    editorEl.querySelector('#note-line-height')?.addEventListener('change', (event) => {
+      const value = event.target.value;
+      content.focus();
+      const selection = window.getSelection();
+      const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+      const blocks = [];
+      if (range && content.contains(range.commonAncestorContainer)) {
+        content.querySelectorAll('p,div,li,h1,h2,h3,h4,blockquote,pre').forEach((block) => {
+          try { if (range.intersectsNode(block)) blocks.push(block); } catch { /* ignore */ }
+        });
+      }
+      if (!blocks.length) content.querySelectorAll('p,div,li,h1,h2,h3,h4,blockquote,pre').forEach((block) => blocks.push(block));
+      blocks.forEach((block) => {
+        if (value) block.style.lineHeight = value;
+        else block.style.removeProperty('line-height');
+        if (block.getAttribute('style') === '') block.removeAttribute('style');
+      });
       onEdit();
     });
 
     editorEl.querySelector('#note-file').addEventListener('change', async (event) => {
       const files = Array.from(event.target.files || []);
+      let attached = false;
       for (const file of files) {
         if (file.size > 1.5 * 1024 * 1024) { toast(`${file.name} is larger than 1.5 MB and was skipped.`, { type: 'warning' }); continue; }
         const dataUrl = await new Promise((resolve, reject) => {
@@ -245,18 +376,24 @@ export async function renderNotes(view, ctx) {
           reader.onerror = reject;
           reader.readAsDataURL(file);
         });
-        const current = store.get('notes', state.selectedId);
+        // Persist any edits to the note body before appending the attachment
+        // record so neither change overwrites the other.
+        await flushSave();
+        const current = store.get('notes', noteId);
+        if (!current) break;
         const attachments = [...(current.attachments || []), { id: uid('att_'), name: file.name, type: file.type, size: file.size, dataUrl }];
         await store.save('notes', { ...current, attachments });
         if (file.type.startsWith('image/')) {
           content.focus();
-          document.execCommand('insertHTML', false, `<img src="${dataUrl}" alt="${escapeHtml(file.name)}" style="max-width:100%">`);
+          document.execCommand?.('insertHTML', false, `<img src="${dataUrl}" alt="${escapeHtml(file.name)}" style="max-width:100%">`);
           onEdit();
         }
+        attached = true;
         toast(`${file.name} attached.`, { type: 'success' });
       }
       event.target.value = '';
-      renderEditor();
+      if (state.dirty) await flushSave();
+      if (attached) renderEditor();
     });
   };
 
@@ -274,12 +411,7 @@ export async function renderNotes(view, ctx) {
   /* -------------------------------- events -------------------------------- */
 
   const selectNote = async (id) => {
-    if (state.dirty) {
-      // Force an immediate save of the note we are leaving.
-      editorEl.querySelector('#note-content')?.blur();
-      editorEl.querySelector('#note-title')?.blur();
-      await new Promise((resolve) => setTimeout(resolve, 80));
-    }
+    if (state.dirty) await flushEditor();
     state.selectedId = id;
     renderAll();
   };
@@ -288,10 +420,12 @@ export async function renderNotes(view, ctx) {
     const select = event.target.closest('[data-select]');
     if (select) { await selectNote(select.dataset.select); return; }
     if (event.target.closest('[data-action="new"]')) {
+      if (state.dirty) await flushEditor();
       const note = await store.save('notes', {
         title: '', content: '', folder: state.folder && state.folder !== '__unfiled__' ? state.folder : '',
         tags: [], color: '#5b5bd6', pinned: false,
       });
+      state.dirty = false;
       state.selectedId = note.id;
       renderAll();
       setTimeout(() => editorEl.querySelector('#note-title')?.focus(), 30);
@@ -301,33 +435,39 @@ export async function renderNotes(view, ctx) {
       const name = await promptDialog({ title: 'New folder', label: 'Folder name', placeholder: 'e.g. Work, Ideas, Meetings' });
       if (!name) return;
       if (FOLDERS().includes(name)) { toast('That folder already exists.', { type: 'warning' }); return; }
+      if (state.dirty) await flushEditor();
       const current = state.selectedId ? store.get('notes', state.selectedId) : null;
       if (current) await store.save('notes', { ...current, folder: name });
       else await store.save('notes', { title: '', content: '', folder: name, tags: [], color: '#5b5bd6' });
+      state.dirty = false;
       state.folder = name;
       root.querySelector('#note-folder-filter').innerHTML = `<option value="">All folders</option>${FOLDERS().map((f) => `<option value="${escapeHtml(f)}" ${state.folder === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}<option value="__unfiled__">Unfiled</option>`;
       renderAll();
       toast('Folder created.', { type: 'success' });
       return;
     }
-    const note = state.selectedId ? store.get('notes', state.selectedId) : null;
+    if (!state.selectedId || !store.get('notes', state.selectedId)) return;
+    const action = event.target.closest('[data-action]')?.dataset.action;
+    if (['pin', 'delete', 'export'].includes(action) && state.dirty) await flushEditor();
+    const note = store.get('notes', state.selectedId);
     if (!note) return;
 
-    if (event.target.closest('[data-action="pin"]')) {
+    if (action === 'pin') {
       await store.save('notes', { ...note, pinned: !note.pinned });
       renderAll();
       return;
     }
-    if (event.target.closest('[data-action="delete"]')) {
+    if (action === 'delete') {
       const ok = await confirmDialog({ title: 'Delete this note?', message: `“${escapeHtml(note.title || 'Untitled note')}” will be permanently deleted.`, confirmText: 'Delete note', danger: true });
       if (!ok) return;
       await store.remove('notes', note.id);
+      state.dirty = false;
       state.selectedId = visibleNotes()[0]?.id || null;
       renderAll();
       toast('Note deleted.', { type: 'success' });
       return;
     }
-    if (event.target.closest('[data-action="export"]')) {
+    if (action === 'export') {
       openExport(note);
     }
   };
@@ -358,15 +498,13 @@ export async function renderNotes(view, ctx) {
   });
 
   const beforeUnload = () => {
-    if (state.dirty) editorEl.querySelector('#note-content')?.blur();
+    if (state.dirty) flushEditor().catch(() => {});
   };
   window.addEventListener('beforeunload', beforeUnload);
 
   return () => {
-    if (state.dirty) {
-      editorEl.querySelector('#note-content')?.blur();
-      editorEl.querySelector('#note-title')?.blur();
-    }
+    if (state.dirty) flushEditor().catch(() => {});
+    flushEditor = async () => {};
     unsubscribe();
     window.removeEventListener('beforeunload', beforeUnload);
     root.removeEventListener('click', onClick);
@@ -380,6 +518,205 @@ function wordCount(html) {
   if (!text) return '0 words';
   const words = text.split(/\s+/).length;
   return `${words} ${words === 1 ? 'word' : 'words'}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Optional translation (explicit user action only)                            */
+/* -------------------------------------------------------------------------- */
+
+function htmlToPlainText(html) {
+  const container = document.createElement('div');
+  container.innerHTML = sanitizeHtml(html);
+  const parts = [];
+  const blockTags = new Set(['p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'pre', 'tr']);
+  const walk = (node) => {
+    node.childNodes.forEach((child) => {
+      if (child.nodeType === Node.TEXT_NODE) { parts.push(child.textContent); return; }
+      if (child.nodeType !== Node.ELEMENT_NODE) return;
+      const tag = child.tagName.toLowerCase();
+      if (tag === 'br') { parts.push('\n'); return; }
+      if (tag === 'input' && String(child.type).toLowerCase() === 'checkbox') {
+        parts.push(child.hasAttribute('checked') ? '[x] ' : '[ ] ');
+        return;
+      }
+      const block = blockTags.has(tag);
+      if (block) {
+        if (parts.length && !String(parts[parts.length - 1]).endsWith('\n')) parts.push('\n');
+        if (tag === 'li') parts.push('- ');
+      }
+      walk(child);
+      if (block && !String(parts[parts.length - 1]).endsWith('\n')) parts.push('\n');
+    });
+  };
+  walk(container);
+  return parts.join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function openTranslateModal(note, contentEl, savedRange, onApplied) {
+  const hasRangeSelection = Boolean(
+    savedRange
+    && !savedRange.collapsed
+    && savedRange.startContainer.isConnected
+    && contentEl.contains(savedRange.commonAncestorContainer)
+  );
+  const selectedText = hasRangeSelection ? String(savedRange.toString()) : '';
+  const text = hasRangeSelection && selectedText.trim() ? selectedText : htmlToPlainText(contentEl.innerHTML);
+  if (!text.trim()) {
+    toast('Add some text to the note before translating.', { type: 'warning' });
+    return;
+  }
+  const mode = hasRangeSelection && selectedText.trim() ? 'selection' : 'whole';
+  const navLang = String(navigator.language || 'en').slice(0, 2).toLowerCase();
+  const defaultTarget = TRANSLATE_LANGUAGES.some((lang) => lang.code === navLang) ? 'hi' : 'en';
+  const endpoint = String(store.setting('translateEndpoint') || '').trim();
+  const apiKey = String(store.setting('translateApiKey') || '').trim();
+  const browserAvailable = hasBrowserTranslator();
+  const providerHint = browserAvailable
+    ? 'Your browser’s built-in Translator API is available and will be used first. If it is not ready, a configured endpoint is used.'
+    : endpoint
+      ? 'Your browser has no built-in Translator API, so the LibreTranslate-compatible endpoint configured in Settings will be used.'
+      : 'Translation is optional and requires a provider: use a browser with the built-in Translator API, or configure a LibreTranslate-compatible endpoint in Settings → News & translation.';
+
+  let translatedText = '';
+  let activeTarget = defaultTarget;
+
+  const optionList = (items, selected) => items.map((item) => `<option value="${escapeHtml(item.value)}" ${item.value === selected ? 'selected' : ''}>${escapeHtml(item.label)}</option>`).join('');
+
+  const handle = openModal({
+    title: 'Translate note',
+    subtitle: mode === 'selection' ? `Selected passage · ${selectedText.trim().length} characters` : `Whole note · ${text.length} characters`,
+    iconName: 'translate',
+    size: 'lg',
+    body: `<div class="translate-panel">
+      <p class="hint" style="display:flex;gap:6px;align-items:flex-start">${icon('info', 14)}<span>${escapeHtml(providerHint)} Nothing is sent anywhere until you press Translate.</span></p>
+      <div class="form-grid">
+        <div class="field"><label for="tr-source">From</label><select class="select" id="tr-source">${optionList([{ value: 'auto', label: 'Auto-detect' }, ...TRANSLATE_LANGUAGES.map((l) => ({ value: l.code, label: l.label }))], 'auto')}</select></div>
+        <div class="field"><label for="tr-target">To</label><select class="select" id="tr-target">${optionList(TRANSLATE_LANGUAGES.map((l) => ({ value: l.code, label: l.label })), defaultTarget)}</select></div>
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary" data-translate-run>${icon('translate', 15)} Translate</button>
+        <span class="tiny subtle" id="tr-meta"></span>
+      </div>
+      <div class="sync-error" id="tr-error" role="alert" hidden></div>
+      <div class="translate-preview" id="tr-preview" hidden></div>
+      <p class="translate-meta" id="tr-extra"></p>
+    </div>`,
+    footer: `<button class="btn" data-cancel>Close</button>
+      <button class="btn" data-translate-copy disabled>${icon('copy', 14)} Copy</button>
+      <button class="btn" data-translate-insert disabled>${icon('plus', 14)} Insert at end</button>
+      <button class="btn btn-primary" data-translate-apply disabled>${mode === 'selection' ? 'Replace selection' : 'Replace note content'}</button>`,
+  });
+
+  const sourceEl = handle.modal.querySelector('#tr-source');
+  const targetEl = handle.modal.querySelector('#tr-target');
+  const runBtn = handle.modal.querySelector('[data-translate-run]');
+  const errorEl = handle.modal.querySelector('#tr-error');
+  const previewEl = handle.modal.querySelector('#tr-preview');
+  const metaEl = handle.modal.querySelector('#tr-meta');
+  const copyBtn = handle.footer.querySelector('[data-translate-copy]');
+  const insertBtn = handle.footer.querySelector('[data-translate-insert]');
+  const applyBtn = handle.footer.querySelector('[data-translate-apply]');
+
+  handle.footer.querySelector('[data-cancel]').addEventListener('click', handle.close);
+
+  const showError = (message) => {
+    errorEl.hidden = false;
+    errorEl.textContent = message;
+  };
+
+  runBtn.addEventListener('click', async () => {
+    errorEl.hidden = true;
+    translatedText = '';
+    copyBtn.disabled = true;
+    insertBtn.disabled = true;
+    applyBtn.disabled = true;
+    previewEl.hidden = true;
+    previewEl.innerHTML = '';
+    metaEl.textContent = '';
+    runBtn.disabled = true;
+    runBtn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> Translating…';
+    activeTarget = targetEl.value;
+    try {
+      const source = sourceEl.value === 'auto' ? undefined : sourceEl.value;
+      const result = await translateText(text, {
+        source,
+        target: activeTarget,
+        endpoint,
+        apiKey,
+      });
+      translatedText = result.text;
+      previewEl.innerHTML = textToNoteHtml(translatedText, escapeHtml);
+      previewEl.hidden = false;
+      metaEl.textContent = `Translated to ${languageLabel(activeTarget)} · ${result.provider === 'browser' ? 'browser translator' : 'configured endpoint'}`;
+      copyBtn.disabled = false;
+      insertBtn.disabled = false;
+      applyBtn.disabled = false;
+    } catch (error) {
+      showError(error.message || 'Translation is not available right now.');
+      previewEl.hidden = true;
+    } finally {
+      runBtn.disabled = false;
+      runBtn.innerHTML = `${icon('translate', 15)} Translate`;
+    }
+  });
+
+  const afterApply = async (message) => {
+    try { await store.saveSettings({ notesLastTranslation: activeTarget }, { silent: true }); } catch { /* ignore */ }
+    onApplied?.();
+    toast(message, { type: 'success' });
+    handle.close();
+  };
+
+  copyBtn.addEventListener('click', async () => {
+    if (!translatedText) return;
+    try {
+      await navigator.clipboard.writeText(translatedText);
+      toast('Translated text copied.', { type: 'success' });
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = translatedText;
+      area.style.cssText = 'position:fixed;opacity:0';
+      document.body.append(area);
+      area.select();
+      const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+      area.remove();
+      toast(ok ? 'Translated text copied.' : 'Could not access the clipboard.', { type: ok ? 'success' : 'warning' });
+    }
+  });
+
+  const safeTranslatedHtml = () => sanitizeHtml(textToNoteHtml(translatedText, escapeHtml));
+
+  insertBtn.addEventListener('click', async () => {
+    if (!translatedText) return;
+    contentEl.insertAdjacentHTML('beforeend', safeTranslatedHtml());
+    await afterApply('Translated text added at the end of the note.');
+  });
+
+  applyBtn.addEventListener('click', async () => {
+    if (!translatedText) return;
+    if (mode === 'whole') {
+      contentEl.innerHTML = safeTranslatedHtml();
+      await afterApply('Note content replaced with the translation.');
+      return;
+    }
+    if (!savedRange || !savedRange.startContainer.isConnected || !contentEl.contains(savedRange.commonAncestorContainer)) {
+      showError('The original selection is no longer available. Choose “Insert at end” or reopen the note and translate again.');
+      return;
+    }
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(savedRange);
+    savedRange.deleteContents();
+    const temp = document.createElement('div');
+    temp.innerHTML = safeTranslatedHtml();
+    const fragment = document.createDocumentFragment();
+    while (temp.firstChild) fragment.append(temp.firstChild);
+    savedRange.insertNode(fragment);
+    if (selection) selection.collapseToEnd?.();
+    await afterApply('Selected text replaced with the translation.');
+  });
+
+  setTimeout(() => handle.modal.querySelector('[data-translate-run]')?.focus(), 40);
 }
 
 /* -------------------------------------------------------------------------- */

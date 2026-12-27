@@ -139,14 +139,14 @@ function notesWidget() {
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || String(b.updatedAt).localeCompare(String(a.updatedAt)))
     .slice(0, 3);
   if (!notes.length) return emptyState({ iconName: 'notes', title: 'No notes yet', text: 'Capture an idea or meeting note.', action: '<button class="btn btn-sm btn-soft" data-new="notes">New note</button>' });
-  return `<div class="list">${notes.map((note) => `
-    <a class="list-item" href="#/notes?note=${note.id}">
+  return `<div class="list notes-widget">${notes.map((note) => `
+    <a class="list-item" href="#/notes?note=${note.id}" title="${escapeHtml(note.title || 'Untitled note')}">
       <span class="list-item-icon" style="color:${note.color || 'var(--accent-text)'}">${icon('file-text', 16)}</span>
       <span class="list-item-main">
         <span class="list-item-title">${note.pinned ? icon('pin', 11) + ' ' : ''}${escapeHtml(note.title || 'Untitled note')}</span>
         <span class="list-item-sub">${escapeHtml(truncate(stripHtml(note.content), 70) || 'Empty note')}</span>
       </span>
-      <span class="tiny subtle nowrap">${escapeHtml(fmtRelative(note.updatedAt))}</span>
+      <span class="tiny subtle nowrap list-item-time" title="${escapeHtml(fmtRelative(note.updatedAt))}">${escapeHtml(fmtRelative(note.updatedAt))}</span>
     </a>`).join('')}</div>`;
 }
 

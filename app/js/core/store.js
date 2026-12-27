@@ -9,7 +9,7 @@ import { createEmitter, setFormatConfig, todayISO, uid } from './utils.js';
 
 const COLLECTIONS = [
   'actions', 'expenses', 'accounts', 'budgets', 'todos', 'lists', 'boards',
-  'notes', 'bookmarks', 'events', 'vault', 'folders', 'prints', 'activity',
+  'notes', 'bookmarks', 'events', 'vault', 'folders', 'prints', 'activity', 'syncQueue',
 ];
 
 export const DEFAULT_SETTINGS = {
@@ -37,6 +37,28 @@ export const DEFAULT_SETTINGS = {
   fileboxMeta: null,
   lastBackupAt: null,
   seededVersion: 0,
+  // V2.0.1 — region, newspaper, music, cloud sync and notes preferences
+  newsCountry: 'IN',
+  newsLanguage: 'en',
+  newsLayout: 'grid',
+  newsAutoRefresh: false,
+  musicVolume: 0.8,
+  musicLastStation: '',
+  syncMode: 'offline',
+  syncProvider: '',
+  syncAuto: true,
+  syncConflict: 'newest',
+  syncLastAt: null,
+  syncLastResult: null,
+  syncLastError: '',
+  syncConnectedAt: null,
+  syncDeviceId: '',
+  syncConfigs: {},
+  syncTombstones: {},
+  notesLastTranslation: '',
+  newsProxy: 'https://api.rss2json.com/v1/api.json?rss_url={url}',
+  translateEndpoint: '',
+  translateApiKey: '',
 };
 
 class Store extends EventTarget {
@@ -71,8 +93,44 @@ class Store extends EventTarget {
     this.applyFormat();
     await Promise.all(COLLECTIONS.map((name) => this.reload(name, { broadcast: false })));
     this.ready = true;
-    if ((this.settings.seededVersion || 0) < 1) await this.seed();
+    const seeded = this.settings.seededVersion || 0;
+    if (seeded < 1) await this.seed();
+    if (seeded < 2) await this.migrateToV2();
     return this;
+  }
+
+  /**
+   * V2.0.1 migration. Never rewrites or removes user content: it only fills
+   * defaults for new preferences, assigns a stable local device identifier
+   * and marks legacy notes that predate the formatting toolbar. The database
+   * upgrade itself (syncQueue object store) is handled by openIndexedDB /
+   * SQLite without touching existing rows.
+   */
+  async migrateToV2() {
+    const patch = {};
+    if (!this.settings.newsCountry) patch.newsCountry = 'IN';
+    if (!this.settings.newsLanguage) patch.newsLanguage = 'en';
+    if (!['grid', 'cards', 'list'].includes(this.settings.newsLayout)) patch.newsLayout = 'grid';
+    if (!this.settings.syncDeviceId) patch.syncDeviceId = uid('device_');
+    if (!this.settings.syncConfigs || typeof this.settings.syncConfigs !== 'object') patch.syncConfigs = {};
+    if (!this.settings.syncTombstones || typeof this.settings.syncTombstones !== 'object') patch.syncTombstones = {};
+    if (!['newest', 'keep-both'].includes(this.settings.syncConflict)) patch.syncConflict = 'newest';
+    if (!this.settings.syncMode) patch.syncMode = 'offline';
+    if (typeof this.settings.syncAuto !== 'boolean') patch.syncAuto = true;
+    if (!this.settings.newsProxy || this.settings.newsProxy === 'https://api.allorigins.win/raw?url={url}') patch.newsProxy = 'https://api.rss2json.com/v1/api.json?rss_url={url}';
+    // Persist any queued offline changes from legacy installs if present.
+    for (const note of this.all('notes')) {
+      if (note.content == null) continue;
+      // Normalise legacy notes without touching their HTML or metadata.
+      if (!note.formatVersion) {
+        await db.put('notes', { ...note, formatVersion: 2, updatedAt: note.updatedAt || note.createdAt || new Date().toISOString() });
+      }
+    }
+    patch.seededVersion = 2;
+    this.settings = { ...this.settings, ...patch };
+    await settingsRepo.patch(patch);
+    await this.reload('notes', { broadcast: false });
+    return patch;
   }
 
   applyFormat() {
@@ -249,15 +307,16 @@ class Store extends EventTarget {
         id: uid(),
         title: 'Welcome to Taskio',
         content: `<h2>Your private productivity workspace</h2>
-<p>Everything you create in Taskio stays on this device. There is no account, no cloud and no tracking.</p>
+<p>Everything you create in Taskio stays on this device by default. There is no account and no tracking — optional cloud sync, news feeds, radio and translation only run when you choose to use them.</p>
 <h3>What you can do here</h3>
 <ul>
   <li><strong>Action Tracker</strong> — follow up on commitments and deadlines.</li>
   <li><strong>Expense Tracker</strong> — track income, spending and budgets.</li>
   <li><strong>Password Manager</strong> — keep credentials behind strong AES-256-GCM encryption.</li>
-  <li><strong>To-Do, Kanban, Notes, Bookmarks, Calendar</strong> — everyday organisation.</li>
+  <li><strong>To-Do, Kanban, Notes, Bookmarks &amp; Calendar</strong> — everyday organisation.</li>
   <li><strong>FileBox</strong> — an encrypted private safe for your documents.</li>
-  <li><strong>Utility Prints</strong> — professional printable office templates.</li>
+  <li><strong>Newspaper, Music Player &amp; QR/Barcode</strong> — optional online and offline tools.</li>
+  <li><strong>Utility Prints</strong> — practical printable templates for home and work.</li>
 </ul>
 <blockquote>Tip: press <code>Ctrl / ⌘ + K</code> to search everything, or <code>Ctrl + J</code> to switch themes.</blockquote>
 <p>This note is fully editable — use the toolbar above to format it.</p>`,

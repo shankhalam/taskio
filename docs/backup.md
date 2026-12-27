@@ -1,12 +1,13 @@
 # Backup and restore
 
-Taskio has no cloud sync. Backups are the only way to move data between devices or recover from lost browser storage. Create them regularly from **Settings → Backup & restore**.
+Backups are the portable, provider-independent way to move data between devices or recover from lost browser storage. Cloud sync is optional and off by default; if you use it, backups still matter because sync is not a substitute for a versioned backup. Create them regularly from **Settings → Backup & restore**.
 
 ## What a backup contains
 
 A backup includes every object store:
 
 - Actions, tasks and task lists
+- Sync queue records (`syncQueue`; normally empty after a completed sync)
 - Kanban boards (columns and cards)
 - Notes
 - Bookmarks
@@ -19,6 +20,8 @@ A backup includes every object store:
 - FileBox records (`files`) and folders — **encrypted**
 
 Password Manager and FileBox master passwords are **never** included. Restoring encrypted records does not unlock either vault; the original master password is still required.
+
+OAuth access/refresh tokens and OAuth client secrets for optional cloud sync live in browser `localStorage`, not in the database, so they are **not** included in backups. Non-secret sync preferences (`syncProvider`, `syncMode`, `syncLastAt`, tombstones, etc.) are stored with settings and may be present in a backup.
 
 ## Plain JSON backup
 

@@ -16,7 +16,8 @@ import { store } from '../core/store.js';
 import { icon } from '../core/icons.js';
 import {
   escapeHtml, fmtDate, fmtMoney, fmtRelative, todayISO, matchesQuery, uid,
-  downloadBlob, truncate, pluralize,
+  downloadBlob, truncate, pluralize, parseDate, monthMatrix, weekDays,
+  WEEKDAYS, MONTHS,
 } from '../core/utils.js';
 import {
   openModal, confirmDialog, promptDialog, toast, toastError, emptyState,
@@ -39,7 +40,6 @@ const T = {
 
 const CATEGORIES = [
   { id: 'finance', label: 'Finance', icon: 'receipt' },
-  { id: 'people', label: 'HR & People', icon: 'users' },
   { id: 'business', label: 'Business', icon: 'briefcase' },
   { id: 'operations', label: 'Operations', icon: 'package' },
   { id: 'planning', label: 'Planning', icon: 'list' },
@@ -131,6 +131,90 @@ function numeric(value) {
 
 function linesTotal(rows, qtyKey = 'qty', rateKey = 'rate') {
   return rows.reduce((acc, row) => acc + numeric(row[qtyKey]) * numeric(row[rateKey]), 0);
+}
+
+/* Printable calendar helpers ------------------------------------------------ */
+
+const CAL_MONTH_OPTIONS = MONTHS.map((label, value) => ({ value: String(value), label }));
+const CAL_WEEK_START_OPTIONS = [
+  { value: '1', label: 'Monday' },
+  { value: '0', label: 'Sunday' },
+];
+
+function calendarMonthFields() {
+  return [
+    T.select('month', 'Month', CAL_MONTH_OPTIONS, { default: () => new Date().getMonth() }),
+    T.number('year', 'Year', { default: () => new Date().getFullYear(), step: '1' }),
+    T.select('weekStart', 'Week starts on', CAL_WEEK_START_OPTIONS, { default: '1' }),
+  ];
+}
+
+function calendarMonthContext(doc) {
+  const now = new Date();
+  const monthValue = Number(doc.month);
+  const yearValue = Number(doc.year);
+  const month = Number.isInteger(monthValue) && monthValue >= 0 && monthValue <= 11 ? monthValue : now.getMonth();
+  const year = Number.isInteger(yearValue) && yearValue >= 1900 && yearValue <= 2200 ? yearValue : now.getFullYear();
+  const weekStart = String(doc.weekStart) === '0' ? 0 : 1;
+  return { month, year, weekStart, label: `${MONTHS[month]} ${year}` };
+}
+
+function calendarWeekStartOptions() {
+  return T.select('weekStart', 'Week starts on', CAL_WEEK_START_OPTIONS, { default: '1' });
+}
+
+function calendarDowRow(weekStart, mini = false) {
+  return Array.from({ length: 7 }, (_, index) => {
+    const name = WEEKDAYS[(weekStart + index) % 7];
+    return `<div class="cal-dow">${esc(mini ? name.slice(0, 1) : name)}</div>`;
+  }).join('');
+}
+
+function calendarMonthGrid(year, month, weekStart, { mini = false } = {}) {
+  const days = monthMatrix(year, month, weekStart);
+  return `<div class="cal-grid${mini ? ' cal-mini' : ''}">
+    ${calendarDowRow(weekStart, mini)}
+    ${days.map((day) => {
+      const outside = day.getMonth() !== month;
+      const lines = mini ? '' : '<div class="cal-cell-lines"><span></span><span></span><span></span></div>';
+      return `<div class="cal-cell${outside ? ' is-outside' : ''}"><span class="cal-daynum">${day.getDate()}</span>${lines}</div>`;
+    }).join('')}
+  </div>`;
+}
+
+function calendarDateBoxes(year, month) {
+  const count = new Date(year, month + 1, 0).getDate();
+  return `<div class="date-box-sheet">
+    ${Array.from({ length: count }, (_, index) => {
+      const day = index + 1;
+      const date = new Date(year, month, day);
+      return `<div class="date-box">
+        <div class="date-box-head">
+          <span class="date-box-date">${day} ${esc(MONTHS[month].slice(0, 3))}</span>
+          <span class="date-box-dow">${esc(WEEKDAYS[date.getDay()])}</span>
+        </div>
+        ${Array.from({ length: 4 }, () => '<div class="date-box-line">&nbsp;</div>').join('')}
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
+function calendarWeekGrid(doc) {
+  const anchor = parseDate(doc.weekOf) || new Date();
+  const weekStart = String(doc.weekStart) === '0' ? 0 : 1;
+  const days = weekDays(anchor, weekStart);
+  return {
+    days,
+    markup: `<div class="cal-week">
+      ${days.map((day) => `<div class="cal-week-col">
+        <div class="cal-week-head">
+          <span class="cal-week-dow">${esc(WEEKDAYS[day.getDay()])}</span>
+          <span class="cal-week-date">${day.getDate()} ${esc(MONTHS[day.getMonth()].slice(0, 3))}</span>
+        </div>
+        <div class="cal-week-lines">${Array.from({ length: 16 }, () => '<span></span>').join('')}</div>
+      </div>`).join('')}
+    </div>`,
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -395,170 +479,6 @@ const TEMPLATES = [
           <strong style="font-size:12pt">Net pay</strong><strong style="font-size:16pt">${money(gross - withheld)}</strong>
         </div>
         <p class="paper-note">This payslip is computer generated. Please retain it for your records.</p>`);
-    },
-  },
-
-  /* ------------------------------ HR & People ---------------------------- */
-  {
-    id: 'offer-letter', name: 'Offer Letter', category: 'people', icon: 'mail',
-    description: 'Formal job offer with role, salary and start date.',
-    fields: [
-      T.text('candidateName', 'Candidate name'),
-      T.area('candidateAddress', 'Candidate address', { rows: 2 }),
-      T.text('position', 'Position'),
-      T.text('salary', 'Annual salary'),
-      T.date('startDate', 'Start date'),
-      T.text('manager', 'Reporting to'),
-      T.area('body', 'Letter body', { rows: 8, default: 'We are delighted to offer you the position described above. Your experience and skills impressed us, and we believe you will be a valuable addition to our team.\n\nPlease confirm your acceptance by signing and returning a copy of this letter.' }),
-      T.text('closing', 'Closing', { default: 'Sincerely,' }),
-    ],
-    render(doc) {
-      return shell(doc, `
-        <p style="font-size:9pt;color:#555">${esc(doc.docDate ? fmtDate(doc.docDate) : '')}</p>
-        <p><strong>${esc(doc.candidateName || 'Candidate name')}</strong><br><span style="white-space:pre-line;font-size:9pt">${esc(doc.candidateAddress || '')}</span></p>
-        <p><strong>Re: Offer of employment — ${esc(doc.position || 'Position')}</strong></p>
-        <p>Dear ${esc(doc.candidateName || 'Candidate')},</p>
-        <p style="white-space:pre-line">${esc(doc.body || '')}</p>
-        ${metaGrid([['Position', doc.position], ['Annual salary', doc.salary], ['Start date', doc.startDate ? fmtDate(doc.startDate) : '—'], ['Reporting to', doc.manager]])}
-        <p>${esc(doc.closing || 'Sincerely,')}</p>
-        <div style="margin-top:28px"><strong>${esc(doc.company || '')}</strong><div style="border-top:1px solid #333;width:220px;margin-top:26px;padding-top:4px;font-size:8.5pt">Authorised signature</div></div>
-        <div style="margin-top:26px;border-top:1px dashed #999;padding-top:10px;font-size:8.5pt">I accept the offer on the terms above.<br><br>Signature: ______________________ &nbsp;&nbsp; Date: ______________</div>`);
-    },
-  },
-  {
-    id: 'leave-request', name: 'Leave Request', category: 'people', icon: 'calendar',
-    description: 'Request annual, sick or unpaid leave with approval.',
-    fields: [
-      T.text('employee', 'Employee'),
-      T.text('department', 'Department'),
-      T.select('leaveType', 'Leave type', ['Annual', 'Sick', 'Unpaid', 'Parental', 'Compassionate', 'Other'], { default: 'Annual' }),
-      T.date('fromDate', 'From'),
-      T.date('toDate', 'To'),
-      T.number('days', 'Working days', { default: 1 }),
-      T.text('contact', 'Contact while away'),
-      T.area('reason', 'Reason', { rows: 3 }),
-    ],
-    render(doc) {
-      return shell(doc, `
-        <h3>Leave request</h3>
-        ${metaGrid([['Employee', doc.employee], ['Department', doc.department], ['Leave type', doc.leaveType], ['Working days', doc.days], ['From', doc.fromDate ? fmtDate(doc.fromDate) : '—'], ['To', doc.toDate ? fmtDate(doc.toDate) : '—'], ['Contact', doc.contact]])}
-        <h3>Reason</h3><p style="white-space:pre-line;min-height:60px">${esc(doc.reason || '')}</p>
-        <div style="display:flex;gap:14px;margin-top:18px">
-          <div style="flex:1;border:1px solid #999;padding:8px;font-size:8.5pt"><strong>Employee</strong><br><br>Signature: ______________<br>Date: __________</div>
-          <div style="flex:1;border:1px solid #999;padding:8px;font-size:8.5pt"><strong>Manager</strong><br>☐ Approved &nbsp; ☐ Declined<br><br>Signature: ______________<br>Date: __________</div>
-          <div style="flex:1;border:1px solid #999;padding:8px;font-size:8.5pt"><strong>HR</strong><br>☐ Approved &nbsp; ☐ Declined<br><br>Signature: ______________<br>Date: __________</div>
-        </div>`);
-    },
-  },
-  {
-    id: 'timesheet', name: 'Timesheet', category: 'people', icon: 'clock',
-    description: 'Weekly hours log with breaks and approval.',
-    fields: [
-      T.text('employee', 'Employee'),
-      T.text('department', 'Department'),
-      T.date('weekStarting', 'Week starting'),
-      T.text('manager', 'Approved by'),
-    ],
-    tables: [{
-      key: 'days', label: 'Daily hours',
-      columns: [
-        { key: 'day', label: 'Day', width: '16%' },
-        { key: 'date', label: 'Date', type: 'date', width: '18%' },
-        { key: 'start', label: 'Start', type: 'time', width: '13%' },
-        { key: 'end', label: 'End', type: 'time', width: '13%' },
-        { key: 'break', label: 'Break (h)', type: 'number', width: '13%' },
-        { key: 'hours', label: 'Hours', type: 'number', width: '13%' },
-      ],
-      defaults: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((day) => ({ day, date: '', start: '09:00', end: '17:00', break: 1, hours: 7 })),
-    }],
-    render(doc) {
-      const rows = doc.days || [];
-      const total = rows.reduce((acc, row) => acc + numeric(row.hours), 0);
-      return shell(doc, `
-        ${metaGrid([['Employee', doc.employee], ['Department', doc.department], ['Week starting', doc.weekStarting ? fmtDate(doc.weekStarting) : '—'], ['Approved by', doc.manager]])}
-        ${table([
-          { key: 'day', label: 'Day', width: '16%' },
-          { key: 'date', label: 'Date', width: '18%', render: (r) => (r.date ? fmtDate(r.date) : '') },
-          { key: 'start', label: 'Start', width: '13%' },
-          { key: 'end', label: 'End', width: '13%' },
-          { key: 'break', label: 'Break', num: true, width: '13%' },
-          { key: 'hours', label: 'Hours', num: true, width: '13%' },
-        ], rows, { total: { label: 'Total hours', value: String(total) } })}
-        ${signatures(['Employee signature', 'Manager approval'])}`);
-    },
-  },
-  {
-    id: 'employee-record', name: 'Employee Record', category: 'people', icon: 'user',
-    description: 'Central employee profile and emergency contact.',
-    fields: [
-      T.text('employee', 'Full name'),
-      T.text('employeeId', 'Employee ID'),
-      T.text('jobTitle', 'Job title'),
-      T.text('department', 'Department'),
-      T.date('startDate', 'Start date'),
-      T.text('email', 'Email'),
-      T.text('phone', 'Phone'),
-      T.area('address', 'Address', { rows: 2 }),
-      T.text('emergencyName', 'Emergency contact'),
-      T.text('emergencyPhone', 'Emergency phone'),
-      T.area('notes', 'Notes', { rows: 3 }),
-    ],
-    render(doc) {
-      return shell(doc, `
-        <h3>Employee details</h3>
-        ${metaGrid([['Full name', doc.employee], ['Employee ID', doc.employeeId], ['Job title', doc.jobTitle], ['Department', doc.department], ['Start date', doc.startDate ? fmtDate(doc.startDate) : '—'], ['Email', doc.email], ['Phone', doc.phone], ['Address', doc.address]])}
-        <h3>Emergency contact</h3>
-        ${metaGrid([['Name', doc.emergencyName], ['Phone', doc.emergencyPhone]])}
-        <h3>Notes</h3><p style="white-space:pre-line;min-height:50px">${esc(doc.notes || '')}</p>
-        ${signatures(['Employee signature', 'HR signature', 'Date'])}`);
-    },
-  },
-  {
-    id: 'warning-letter', name: 'Warning Letter', category: 'people', icon: 'alert',
-    description: 'Document a formal performance or conduct warning.',
-    fields: [
-      T.text('employee', 'Employee'),
-      T.text('subject', 'Subject', { default: 'Formal written warning' }),
-      T.area('body', 'Details', { rows: 9, default: 'This letter serves as a formal warning regarding the matter described below. Please treat this as a serious opportunity to improve.' }),
-      T.text('issuedBy', 'Issued by'),
-      T.text('acknowledgment', 'Acknowledgment text', { default: 'I acknowledge receipt of this letter. I understand that a copy will be placed on my personnel file.' }),
-    ],
-    render(doc) {
-      return shell(doc, `
-        <p style="font-size:9pt;color:#555">${esc(doc.docDate ? fmtDate(doc.docDate) : '')}</p>
-        <p><strong>${esc(doc.employee || 'Employee name')}</strong></p>
-        <p><strong>Re: ${esc(doc.subject || 'Formal written warning')}</strong></p>
-        <p>Dear ${esc(doc.employee || 'Employee')},</p>
-        <p style="white-space:pre-line">${esc(doc.body || '')}</p>
-        <div class="warn-box">Please be advised that continued behaviour of this nature may result in further disciplinary action, up to and including termination of employment.</div>
-        <p>${esc(doc.issuedBy || '')}<br>${esc(doc.company || '')}</p>
-        <div style="margin-top:24px;border-top:1px dashed #999;padding-top:10px;font-size:8.5pt">
-          <strong>Acknowledgment</strong><br>${esc(doc.acknowledgment || '')}<br><br>
-          Employee signature: ______________________ &nbsp;&nbsp; Date: ______________
-        </div>`);
-    },
-  },
-  {
-    id: 'experience-certificate', name: 'Experience Certificate', category: 'people', icon: 'award',
-    description: 'Confirm employment dates and designation.',
-    fields: [
-      T.text('employee', 'Employee name'),
-      T.text('designation', 'Designation'),
-      T.date('fromDate', 'From'),
-      T.date('toDate', 'To'),
-      T.area('body', 'Body', { rows: 5, default: 'This is to certify that the above-named individual was employed with us in the capacity stated above. During this period, their conduct and performance were found to be satisfactory.' }),
-      T.text('issuedBy', 'Issued by'),
-      T.text('place', 'Place'),
-    ],
-    render(doc) {
-      return shell(doc, `
-        <h3 style="text-align:center;font-size:13pt">Experience certificate</h3>
-        <p style="font-size:9pt;color:#555">${esc(doc.docDate ? fmtDate(doc.docDate) : '')}</p>
-        <p>To whom it may concern,</p>
-        <p style="white-space:pre-line">${esc(doc.body || '')}</p>
-        ${metaGrid([['Employee', doc.employee], ['Designation', doc.designation], ['From', doc.fromDate ? fmtDate(doc.fromDate) : '—'], ['To', doc.toDate ? fmtDate(doc.toDate) : '—']])}
-        <p style="margin-top:24px">${esc(doc.issuedBy || '')}<br>${esc(doc.company || '')}</p>
-        <p style="font-size:8.5pt;color:#555">Place: ${esc(doc.place || '—')}</p>`);
     },
   },
 
@@ -1232,6 +1152,573 @@ const TEMPLATES = [
         </div>`, { head: false, foot: false });
     },
   },
+  /* --------------------------- Practical templates ------------------------ */
+  {
+    id: 'monthly-expense-tracker', name: 'Monthly Expense Tracker', category: 'finance', icon: 'calculator',
+    description: 'Track a full month of spending by category against your income.',
+    fields: [
+      T.text('month', 'Month', { default: new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' }) }),
+      T.text('preparedBy', 'Prepared by'),
+      T.number('monthlyIncome', 'Monthly income', { default: 0 }),
+      T.number('savingsGoal', 'Savings goal', { default: 0 }),
+      T.area('notes', 'Notes', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'expenses', label: 'Expenses',
+      columns: [
+        { key: 'date', label: 'Date', type: 'date', width: '14%' },
+        { key: 'description', label: 'Description' },
+        { key: 'category', label: 'Category', type: 'select', options: ['Groceries', 'Rent', 'Utilities', 'Transport', 'Health', 'Education', 'Dining', 'Shopping', 'Entertainment', 'Other'], width: '18%' },
+        { key: 'method', label: 'Paid by', type: 'select', options: ['Cash', 'Card', 'Bank', 'Wallet', 'Other'], width: '13%' },
+        { key: 'amount', label: 'Amount', type: 'number', width: '13%' },
+      ],
+      defaults: Array.from({ length: 6 }, () => ({ date: todayISO(), description: '', category: 'Groceries', method: 'Card', amount: 0 })),
+    }],
+    render(doc) {
+      const rows = doc.expenses || [];
+      const total = rows.reduce((acc, row) => acc + numeric(row.amount), 0);
+      const remaining = numeric(doc.monthlyIncome) - total;
+      return shell(doc, `
+        ${metaGrid([['Month', doc.month], ['Prepared by', doc.preparedBy], ['Monthly income', money(doc.monthlyIncome)], ['Savings goal', money(doc.savingsGoal)]])}
+        ${table([
+          { key: 'date', label: 'Date', width: '14%', render: (r) => (r.date ? fmtDate(r.date) : '') },
+          { key: 'description', label: 'Description' },
+          { key: 'category', label: 'Category', width: '18%' },
+          { key: 'method', label: 'Paid by', width: '13%' },
+          { key: 'amount', label: 'Amount', num: true, width: '13%', render: (r) => money(r.amount) },
+        ], rows, { total: { label: 'Total spent', value: money(total) } })}
+        <div class="budget-row" style="display:flex;justify-content:space-between;gap:16px;border:1px solid #999;padding:8px 10px;margin-top:10px;font-size:9.5pt">
+          <span><strong>Income:</strong> ${money(doc.monthlyIncome)}</span>
+          <span><strong>Spent:</strong> ${money(total)}</span>
+          <span><strong>Remaining:</strong> ${money(remaining)}</span>
+        </div>
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}`);
+    },
+  },
+  {
+    id: 'daily-expense-list', name: 'Daily Expense List', category: 'finance', icon: 'receipt',
+    description: 'Log every expense for a single day with payment method and total.',
+    fields: [
+      T.date('day', 'Date'),
+      T.text('preparedBy', 'Prepared by'),
+      T.number('cashOnHand', 'Cash on hand', { default: 0 }),
+      T.area('notes', 'Notes', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'expenses', label: 'Expenses',
+      columns: [
+        { key: 'time', label: 'Time', type: 'time', width: '14%' },
+        { key: 'description', label: 'Description' },
+        { key: 'category', label: 'Category', type: 'select', options: ['Food', 'Transport', 'Bills', 'Shopping', 'Health', 'Personal', 'Other'], width: '18%' },
+        { key: 'method', label: 'Paid by', type: 'select', options: ['Cash', 'Card', 'UPI / Wallet', 'Bank', 'Other'], width: '15%' },
+        { key: 'amount', label: 'Amount', type: 'number', width: '13%' },
+      ],
+      defaults: Array.from({ length: 8 }, () => ({ time: '', description: '', category: 'Food', method: 'Cash', amount: 0 })),
+    }],
+    render(doc) {
+      const rows = doc.expenses || [];
+      const total = rows.reduce((acc, row) => acc + numeric(row.amount), 0);
+      return shell(doc, `
+        ${metaGrid([['Date', doc.day ? fmtDate(doc.day) : '—'], ['Prepared by', doc.preparedBy], ['Cash on hand', money(doc.cashOnHand)], ['Cash after expenses', money(numeric(doc.cashOnHand) - total)]])}
+        ${table([
+          { key: 'time', label: 'Time', width: '14%' },
+          { key: 'description', label: 'Description' },
+          { key: 'category', label: 'Category', width: '18%' },
+          { key: 'method', label: 'Paid by', width: '15%' },
+          { key: 'amount', label: 'Amount', num: true, width: '13%', render: (r) => money(r.amount) },
+        ], rows, { total: { label: 'Total for the day', value: money(total) } })}
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}`);
+    },
+  },
+  {
+    id: 'income-tracker', name: 'Income Tracker', category: 'finance', icon: 'banknote',
+    description: 'Record income from every source across a month or period.',
+    fields: [
+      T.text('period', 'Period', { default: new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' }) }),
+      T.text('preparedBy', 'Prepared by'),
+      T.area('notes', 'Notes', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'entries', label: 'Income entries',
+      columns: [
+        { key: 'date', label: 'Date', type: 'date', width: '14%' },
+        { key: 'source', label: 'Source' },
+        { key: 'category', label: 'Category', type: 'select', options: ['Salary', 'Freelance', 'Business', 'Investments', 'Rental', 'Gift', 'Other'], width: '18%' },
+        { key: 'received', label: 'Received', type: 'checkbox', width: '10%' },
+        { key: 'amount', label: 'Amount', type: 'number', width: '13%' },
+      ],
+      defaults: Array.from({ length: 6 }, () => ({ date: todayISO(), source: '', category: 'Salary', received: false, amount: 0 })),
+    }],
+    render(doc) {
+      const rows = doc.entries || [];
+      const total = rows.reduce((acc, row) => acc + numeric(row.amount), 0);
+      const received = rows.filter((row) => row.received).reduce((acc, row) => acc + numeric(row.amount), 0);
+      return shell(doc, `
+        ${metaGrid([['Period', doc.period], ['Prepared by', doc.preparedBy], ['Total income', money(total)], ['Received so far', money(received)]])}
+        ${table([
+          { key: 'date', label: 'Date', width: '14%', render: (r) => (r.date ? fmtDate(r.date) : '') },
+          { key: 'source', label: 'Source' },
+          { key: 'category', label: 'Category', width: '18%' },
+          { key: 'received', label: 'Received', width: '10%', render: (r) => (r.received ? '☑' : '☐') },
+          { key: 'amount', label: 'Amount', num: true, width: '13%', render: (r) => money(r.amount) },
+        ], rows, { total: { label: 'Total income', value: money(total) } })}
+        <div class="budget-row" style="display:flex;justify-content:space-between;border:1px solid #999;padding:8px 10px;margin-top:10px;font-size:9.5pt">
+          <span><strong>Pending:</strong> ${money(total - received)}</span>
+          <span><strong>Received:</strong> ${money(received)}</span>
+        </div>
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}`);
+    },
+  },
+  {
+    id: 'budget-planner', name: 'Budget Planner', category: 'finance', icon: 'chart',
+    description: 'Plan monthly spending by category and compare it with actuals.',
+    fields: [
+      T.text('month', 'Month', { default: new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' }) }),
+      T.text('preparedBy', 'Prepared by'),
+      T.number('monthlyIncome', 'Expected income', { default: 0 }),
+      T.number('savingsTarget', 'Savings target', { default: 0 }),
+      T.area('notes', 'Notes', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'categories', label: 'Budget categories',
+      columns: [
+        { key: 'category', label: 'Category' },
+        { key: 'planned', label: 'Planned', type: 'number', width: '15%' },
+        { key: 'actual', label: 'Actual', type: 'number', width: '15%' },
+        { key: 'notes', label: 'Notes', width: '26%' },
+      ],
+      defaults: ['Housing', 'Groceries', 'Utilities', 'Transport', 'Healthcare', 'Savings', 'Entertainment', 'Other'].map((category) => ({ category, planned: 0, actual: 0, notes: '' })),
+    }],
+    render(doc) {
+      const rows = doc.categories || [];
+      const planned = rows.reduce((acc, row) => acc + numeric(row.planned), 0);
+      const actual = rows.reduce((acc, row) => acc + numeric(row.actual), 0);
+      return shell(doc, `
+        ${metaGrid([['Month', doc.month], ['Prepared by', doc.preparedBy], ['Expected income', money(doc.monthlyIncome)], ['Savings target', money(doc.savingsTarget)]])}
+        ${table([
+          { key: 'category', label: 'Category' },
+          { key: 'planned', label: 'Planned', num: true, width: '15%', render: (r) => money(r.planned) },
+          { key: 'actual', label: 'Actual', num: true, width: '15%', render: (r) => money(r.actual) },
+          { key: 'notes', label: 'Difference', num: true, width: '22%', render: (r) => money(numeric(r.planned) - numeric(r.actual)) },
+        ], rows)}
+        <div class="budget-row" style="display:flex;justify-content:space-between;gap:14px;border:1px solid #999;padding:8px 10px;margin-top:10px;font-size:9.5pt">
+          <span><strong>Planned:</strong> ${money(planned)}</span>
+          <span><strong>Actual:</strong> ${money(actual)}</span>
+          <span><strong>Remaining:</strong> ${money(numeric(doc.monthlyIncome) - actual)}</span>
+        </div>
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}`);
+    },
+  },
+  {
+    id: 'purchase-list', name: 'Purchase List', category: 'planning', icon: 'clipboard',
+    description: 'Plan purchases with quantities, estimated costs and bought status.',
+    fields: [
+      T.text('title', 'List title', { default: 'Purchase list' }),
+      T.text('store', 'Store / supplier'),
+      T.date('neededBy', 'Needed by'),
+      T.number('budget', 'Budget', { default: 0 }),
+      T.area('notes', 'Notes', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'items', label: 'Items to purchase',
+      columns: [
+        { key: 'item', label: 'Item' },
+        { key: 'qty', label: 'Qty', type: 'number', width: '10%' },
+        { key: 'unit', label: 'Unit', type: 'select', options: ['pcs', 'kg', 'g', 'L', 'pack', 'box', 'set'], width: '11%' },
+        { key: 'estimate', label: 'Est. price', type: 'number', width: '14%' },
+        { key: 'bought', label: 'Bought', type: 'checkbox', width: '10%' },
+        { key: 'actual', label: 'Actual', type: 'number', width: '13%' },
+      ],
+      defaults: Array.from({ length: 10 }, () => ({ item: '', qty: 1, unit: 'pcs', estimate: 0, bought: false, actual: 0 })),
+    }],
+    render(doc) {
+      const rows = doc.items || [];
+      const estimated = rows.reduce((acc, row) => acc + numeric(row.estimate) * Math.max(1, numeric(row.qty) || 1), 0);
+      const actual = rows.reduce((acc, row) => acc + numeric(row.actual), 0);
+      return shell(doc, `
+        <h3>${esc(doc.title || 'Purchase list')}</h3>
+        ${metaGrid([['Store / supplier', doc.store], ['Needed by', doc.neededBy ? fmtDate(doc.neededBy) : '—'], ['Budget', money(doc.budget)], ['Estimated total', money(estimated)]])}
+        ${table([
+          { key: 'item', label: 'Item' },
+          { key: 'qty', label: 'Qty', num: true, width: '10%' },
+          { key: 'unit', label: 'Unit', width: '11%' },
+          { key: 'estimate', label: 'Est. price', num: true, width: '14%', render: (r) => money(r.estimate) },
+          { key: 'bought', label: 'Bought', width: '10%', render: (r) => (r.bought ? '☑' : '☐') },
+          { key: 'actual', label: 'Actual', num: true, width: '13%', render: (r) => money(r.actual) },
+        ], rows, { total: { label: 'Actual spent', value: money(actual) } })}
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}`);
+    },
+  },
+  {
+    id: 'shopping-list', name: 'Shopping List', category: 'planning', icon: 'list',
+    description: 'A simple grocery and household shopping list grouped by aisle.',
+    fields: [
+      T.text('title', 'Shopping for', { default: 'Weekly shopping list' }),
+      T.number('budget', 'Budget', { default: 0 }),
+      T.area('notes', 'Notes', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'items', label: 'Shopping items',
+      columns: [
+        { key: 'item', label: 'Item' },
+        { key: 'qty', label: 'Qty', width: '12%' },
+        { key: 'group', label: 'Section', type: 'select', options: ['Produce', 'Dairy', 'Bakery', 'Meat & Fish', 'Pantry', 'Frozen', 'Household', 'Personal care', 'Other'], width: '22%' },
+        { key: 'estimate', label: 'Est. cost', type: 'number', width: '14%' },
+        { key: 'got', label: 'Got it', type: 'checkbox', width: '10%' },
+      ],
+      defaults: Array.from({ length: 12 }, () => ({ item: '', qty: '1', group: 'Produce', estimate: 0, got: false })),
+    }],
+    render(doc) {
+      const rows = doc.items || [];
+      const estimated = rows.reduce((acc, row) => acc + numeric(row.estimate), 0);
+      const got = rows.filter((row) => row.got).length;
+      return shell(doc, `
+        <h3>${esc(doc.title || 'Shopping list')}</h3>
+        ${metaGrid([['Budget', money(doc.budget)], ['Estimated total', money(estimated)], ['Items', `${rows.length} total · ${got} got`]])}
+        ${table([
+          { key: 'got', label: '✓', width: '8%', render: (r) => (r.got ? '☑' : '☐') },
+          { key: 'item', label: 'Item' },
+          { key: 'qty', label: 'Qty', width: '12%' },
+          { key: 'group', label: 'Section', width: '22%' },
+          { key: 'estimate', label: 'Est. cost', num: true, width: '14%', render: (r) => money(r.estimate) },
+        ], rows, { total: { label: 'Estimated total', value: money(estimated) } })}
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}`);
+    },
+  },
+  {
+    id: 'todo-list', name: 'To-Do List', category: 'planning', icon: 'check-square',
+    description: 'A clean printable to-do list with priorities and due dates.',
+    fields: [
+      T.text('title', 'List title', { default: 'To-do list' }),
+      T.text('owner', 'Owner'),
+      T.date('date', 'Date'),
+      T.area('notes', 'Notes', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'tasks', label: 'Tasks',
+      columns: [
+        { key: 'done', label: '✓', type: 'checkbox', width: '8%' },
+        { key: 'task', label: 'Task' },
+        { key: 'priority', label: 'Priority', type: 'select', options: ['High', 'Medium', 'Low'], width: '14%' },
+        { key: 'due', label: 'Due', type: 'date', width: '16%' },
+      ],
+      defaults: Array.from({ length: 12 }, () => ({ done: false, task: '', priority: 'Medium', due: '' })),
+    }],
+    render(doc) {
+      const rows = doc.tasks || [];
+      return shell(doc, `
+        <h3>${esc(doc.title || 'To-do list')}</h3>
+        ${metaGrid([['Owner', doc.owner], ['Date', doc.date ? fmtDate(doc.date) : '—']])}
+        ${table([
+          { key: 'done', label: '✓', width: '8%', render: (r) => (r.done ? '☑' : '☐') },
+          { key: 'task', label: 'Task' },
+          { key: 'priority', label: 'Priority', width: '14%' },
+          { key: 'due', label: 'Due', width: '16%', render: (r) => (r.due ? fmtDate(r.due) : '') },
+        ], rows)}
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}`);
+    },
+  },
+  {
+    id: 'meeting-notes', name: 'Meeting Notes', category: 'business', icon: 'users',
+    description: 'Capture agenda, decisions, attendees and action items from a meeting.',
+    fields: [
+      T.text('meetingTitle', 'Meeting title', { default: 'Meeting notes' }),
+      T.date('meetingDate', 'Date'),
+      T.text('meetingTime', 'Time'),
+      T.text('location', 'Location / link'),
+      T.text('facilitator', 'Facilitator'),
+      T.area('attendees', 'Attendees', { rows: 2 }),
+      T.area('agenda', 'Agenda', { rows: 3 }),
+      T.area('decisions', 'Decisions made', { rows: 3 }),
+      T.area('notes', 'Discussion notes', { rows: 4 }),
+    ],
+    tables: [{
+      key: 'actions', label: 'Action items',
+      columns: [
+        { key: 'action', label: 'Action item' },
+        { key: 'owner', label: 'Owner', width: '20%' },
+        { key: 'due', label: 'Due', type: 'date', width: '17%' },
+        { key: 'status', label: 'Status', type: 'select', options: ['Open', 'In progress', 'Done'], width: '15%' },
+      ],
+      defaults: Array.from({ length: 5 }, () => ({ action: '', owner: '', due: '', status: 'Open' })),
+    }],
+    render(doc) {
+      return shell(doc, `
+        <h3>${esc(doc.meetingTitle || 'Meeting notes')}</h3>
+        ${metaGrid([['Date', doc.meetingDate ? fmtDate(doc.meetingDate) : '—'], ['Time', doc.meetingTime], ['Location', doc.location], ['Facilitator', doc.facilitator]])}
+        <h3>Attendees</h3><p style="white-space:pre-line;min-height:24px">${esc(doc.attendees || '')}</p>
+        <h3>Agenda</h3><p style="white-space:pre-line;min-height:30px">${esc(doc.agenda || '')}</p>
+        <h3>Discussion</h3><p style="white-space:pre-line;min-height:44px">${esc(doc.notes || '')}</p>
+        <h3>Decisions</h3><p style="white-space:pre-line;min-height:30px">${esc(doc.decisions || '')}</p>
+        <h3>Action items</h3>
+        ${table([
+          { key: 'action', label: 'Action item' },
+          { key: 'owner', label: 'Owner', width: '20%' },
+          { key: 'due', label: 'Due', width: '17%', render: (r) => (r.due ? fmtDate(r.due) : '') },
+          { key: 'status', label: 'Status', width: '15%' },
+        ], doc.actions || [])}`);
+    },
+  },
+  {
+    id: 'daily-task-sheet', name: 'Daily Task Sheet', category: 'planning', icon: 'clock',
+    description: 'Hour-by-hour daily plan with a top priority and task checklist.',
+    fields: [
+      T.date('day', 'Date'),
+      T.text('preparedBy', 'Name'),
+      T.text('topPriority', 'Top priority for today'),
+      T.area('notes', 'Notes / reflections', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'schedule', label: 'Daily schedule',
+      columns: [
+        { key: 'time', label: 'Time', type: 'time', width: '15%' },
+        { key: 'task', label: 'Task' },
+        { key: 'priority', label: 'Priority', type: 'select', options: ['High', 'Medium', 'Low'], width: '15%' },
+        { key: 'done', label: 'Done', type: 'checkbox', width: '10%' },
+      ],
+      defaults: ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00'].map((time) => ({ time, task: '', priority: 'Medium', done: false })),
+    }],
+    render(doc) {
+      return shell(doc, `
+        <h3>Daily task sheet</h3>
+        ${metaGrid([['Date', doc.day ? fmtDate(doc.day) : '—'], ['Name', doc.preparedBy]])}
+        <div style="border:1px solid #999;padding:8px 10px;margin-bottom:10px"><strong style="font-size:8.5pt">TOP PRIORITY</strong><div style="min-height:22px;padding-top:4px">${esc(doc.topPriority || '')}</div></div>
+        ${table([
+          { key: 'time', label: 'Time', width: '15%' },
+          { key: 'task', label: 'Task' },
+          { key: 'priority', label: 'Priority', width: '15%' },
+          { key: 'done', label: 'Done', width: '10%', render: (r) => (r.done ? '☑' : '☐') },
+        ], doc.schedule || [])}
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}`);
+    },
+  },
+  {
+    id: 'weekly-task-planner', name: 'Weekly Task Planner', category: 'planning', icon: 'calendar',
+    description: 'Plan key tasks for each day of the week with a focus area.',
+    fields: [
+      T.date('weekStart', 'Week starting'),
+      T.text('preparedBy', 'Name'),
+      T.text('focus', 'Weekly focus'),
+      T.area('notes', 'Notes', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'days', label: 'Daily tasks',
+      columns: [
+        { key: 'day', label: 'Day', width: '14%' },
+        { key: 'tasks', label: 'Tasks for the day' },
+        { key: 'done', label: 'Done', type: 'checkbox', width: '10%' },
+      ],
+      defaults: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((day) => ({ day, tasks: '', done: false })),
+    }],
+    render(doc) {
+      return shell(doc, `
+        <h3>Weekly task planner</h3>
+        ${metaGrid([['Week starting', doc.weekStart ? fmtDate(doc.weekStart) : '—'], ['Name', doc.preparedBy]])}
+        <div style="border:1px solid #999;padding:8px 10px;margin-bottom:10px"><strong style="font-size:8.5pt">WEEKLY FOCUS</strong><div style="min-height:22px;padding-top:4px">${esc(doc.focus || '')}</div></div>
+        ${table([
+          { key: 'day', label: 'Day', width: '14%' },
+          { key: 'tasks', label: 'Tasks for the day' },
+          { key: 'done', label: 'Done', width: '10%', render: (r) => (r.done ? '☑' : '☐') },
+        ], doc.days || [])}
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}`);
+    },
+  },
+  {
+    id: 'contact-info-sheet', name: 'Contact Information Sheet', category: 'planning', icon: 'users',
+    description: 'Detailed contact sheet with relationship, address and multiple numbers.',
+    fields: [
+      T.text('title', 'Sheet title', { default: 'Contact information' }),
+      T.text('owner', 'Maintained by'),
+      T.area('notes', 'Notes', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'contacts', label: 'Contacts',
+      columns: [
+        { key: 'name', label: 'Name', width: '18%' },
+        { key: 'relationship', label: 'Relationship', width: '15%' },
+        { key: 'phone', label: 'Phone', width: '16%' },
+        { key: 'altPhone', label: 'Alt. phone', width: '15%' },
+        { key: 'email', label: 'Email', width: '20%' },
+        { key: 'address', label: 'Address' },
+      ],
+      defaults: Array.from({ length: 8 }, () => ({ name: '', relationship: '', phone: '', altPhone: '', email: '', address: '' })),
+    }],
+    render(doc) {
+      return shell(doc, `
+        <h3>${esc(doc.title || 'Contact information')}</h3>
+        ${metaGrid([['Maintained by', doc.owner], ['Date', doc.docDate ? fmtDate(doc.docDate) : '—']])}
+        ${table([
+          { key: 'name', label: 'Name', width: '18%' },
+          { key: 'relationship', label: 'Relationship', width: '15%' },
+          { key: 'phone', label: 'Phone', width: '16%' },
+          { key: 'altPhone', label: 'Alt. phone', width: '15%' },
+          { key: 'email', label: 'Email', width: '20%' },
+          { key: 'address', label: 'Address' },
+        ], doc.contacts || [])}
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}`);
+    },
+  },
+  {
+    id: 'personal-info-form', name: 'Personal Information Form', category: 'planning', icon: 'user',
+    description: 'A structured personal details form for records and applications.',
+    fields: [
+      T.text('fullName', 'Full name'),
+      T.date('dateOfBirth', 'Date of birth'),
+      T.select('gender', 'Gender', ['Prefer not to say', 'Female', 'Male', 'Other'], { default: 'Prefer not to say' }),
+      T.text('nationality', 'Nationality'),
+      T.text('email', 'Email'),
+      T.text('phone', 'Phone'),
+      T.area('address', 'Address', { rows: 2 }),
+      T.text('idNumber', 'ID / passport number'),
+      T.text('occupation', 'Occupation'),
+      T.text('bloodGroup', 'Blood group'),
+      T.text('emergencyName', 'Emergency contact name'),
+      T.text('emergencyPhone', 'Emergency contact phone'),
+      T.text('emergencyRelation', 'Relationship'),
+      T.area('notes', 'Additional notes', { rows: 3 }),
+    ],
+    render(doc) {
+      const item = (label, value) => `<div class="info-form-field"><label>${esc(label)}</label>${esc(value || '')}</div>`;
+      return shell(doc, `
+        <h3>Personal information</h3>
+        <div class="info-form-grid">
+          ${item('Full name', doc.fullName)}
+          ${item('Date of birth', doc.dateOfBirth ? fmtDate(doc.dateOfBirth) : '')}
+          ${item('Gender', doc.gender)}
+          ${item('Nationality', doc.nationality)}
+          ${item('Email', doc.email)}
+          ${item('Phone', doc.phone)}
+          ${item('Occupation', doc.occupation)}
+          ${item('Blood group', doc.bloodGroup)}
+          ${item('ID / passport number', doc.idNumber)}
+          ${item('Address', doc.address)}
+        </div>
+        <h3>Emergency contact</h3>
+        <div class="info-form-grid">
+          ${item('Name', doc.emergencyName)}
+          ${item('Relationship', doc.emergencyRelation)}
+          ${item('Phone', doc.emergencyPhone)}
+          ${item('Date', doc.docDate ? fmtDate(doc.docDate) : '')}
+        </div>
+        ${doc.notes ? `<h3>Additional notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}
+        <div style="margin-top:22px;display:flex;justify-content:space-between;gap:20px;font-size:8.5pt;color:#444">
+          <span>I confirm the information above is accurate.<br><br>Signature: ______________________</span>
+          <span>Date: ______________</span>
+        </div>`);
+    },
+  },
+  {
+    id: 'inventory-checklist', name: 'Inventory Checklist', category: 'operations', icon: 'package',
+    description: 'Count stock or assets and note condition, quantities and discrepancies.',
+    fields: [
+      T.text('location', 'Location / room'),
+      T.text('countedBy', 'Counted by'),
+      T.date('countDate', 'Count date'),
+      T.area('notes', 'Notes', { rows: 2 }),
+    ],
+    tables: [{
+      key: 'items', label: 'Inventory items',
+      columns: [
+        { key: 'item', label: 'Item', width: '24%' },
+        { key: 'category', label: 'Category', width: '15%' },
+        { key: 'expected', label: 'Expected', type: 'number', width: '10%' },
+        { key: 'actual', label: 'Actual', type: 'number', width: '10%' },
+        { key: 'condition', label: 'Condition', type: 'select', options: ['Good', 'Fair', 'Damaged', 'Missing'], width: '13%' },
+        { key: 'checked', label: 'Checked', type: 'checkbox', width: '9%' },
+        { key: 'notes', label: 'Notes' },
+      ],
+      defaults: Array.from({ length: 10 }, () => ({ item: '', category: '', expected: 0, actual: 0, condition: 'Good', checked: false, notes: '' })),
+    }],
+    render(doc) {
+      const rows = doc.items || [];
+      const discrepancy = rows.reduce((acc, row) => acc + (numeric(row.actual) - numeric(row.expected)), 0);
+      return shell(doc, `
+        <h3>Inventory checklist</h3>
+        ${metaGrid([['Location / room', doc.location], ['Counted by', doc.countedBy], ['Count date', doc.countDate ? fmtDate(doc.countDate) : '—'], ['Variance', String(discrepancy)]])}
+        ${table([
+          { key: 'item', label: 'Item', width: '24%' },
+          { key: 'category', label: 'Category', width: '15%' },
+          { key: 'expected', label: 'Expected', num: true, width: '10%' },
+          { key: 'actual', label: 'Actual', num: true, width: '10%' },
+          { key: 'condition', label: 'Condition', width: '13%' },
+          { key: 'checked', label: '✓', width: '9%', render: (r) => (r.checked ? '☑' : '☐') },
+          { key: 'notes', label: 'Notes' },
+        ], rows)}
+        ${doc.notes ? `<h3>Notes</h3><p style="white-space:pre-line">${esc(doc.notes)}</p>` : ''}
+        ${signatures(['Counted by', 'Verified by'])}`);
+    },
+  },
+  /* --------------------------- Printable calendars ------------------------ */
+  {
+    id: 'monthly-calendar', name: 'Monthly Calendar', category: 'planning', icon: 'calendar',
+    description: 'Classic month grid with writing space in every day, ready for the wall or fridge.',
+    fields: [
+      ...calendarMonthFields(),
+      T.area('notes', 'Notes / focus for the month', { rows: 2 }),
+    ],
+    render(doc) {
+      const { month, year, weekStart, label } = calendarMonthContext(doc);
+      return shell(doc, `
+        <div class="cal-title">${esc(label)}</div>
+        ${calendarMonthGrid(year, month, weekStart)}
+        ${doc.notes ? `<div class="cal-notes"><strong>Notes</strong><div style="white-space:pre-line">${esc(doc.notes)}</div></div>` : ''}`);
+    },
+  },
+  {
+    id: 'monthly-date-boxes', name: 'Monthly Date-Box Planner', category: 'planning', icon: 'calendar',
+    description: 'Two-column date boxes with ruled lines for every day of the month — the printable planner layout.',
+    fields: [
+      ...calendarMonthFields(),
+      T.area('notes', 'Monthly goals', { rows: 2 }),
+    ],
+    render(doc) {
+      const { month, year, label } = calendarMonthContext(doc);
+      return shell(doc, `
+        <div class="cal-title">${esc(label)} · Daily date boxes</div>
+        ${doc.notes ? `<div class="cal-notes"><strong>Monthly goals</strong><div style="white-space:pre-line">${esc(doc.notes)}</div></div>` : ''}
+        ${calendarDateBoxes(year, month)}`);
+    },
+  },
+  {
+    id: 'weekly-calendar', name: 'Weekly Calendar', category: 'planning', icon: 'calendar',
+    description: 'Seven-day calendar spread with a lined column for each day and a focus box.',
+    fields: [
+      T.date('weekOf', 'Week of'),
+      calendarWeekStartOptions(),
+      T.area('focus', 'Focus / top priorities', { rows: 2 }),
+    ],
+    render(doc) {
+      const { days, markup } = calendarWeekGrid(doc);
+      const range = `${fmtDate(days[0])} – ${fmtDate(days[6])}`;
+      return shell(doc, `
+        <div class="cal-title">Week of ${esc(range)}</div>
+        ${doc.focus ? `<div class="cal-notes"><strong>Focus</strong><div style="white-space:pre-line">${esc(doc.focus)}</div></div>` : ''}
+        ${markup}`);
+    },
+  },
+  {
+    id: 'yearly-calendar', name: 'Yearly Calendar', category: 'planning', icon: 'calendar',
+    description: 'Twelve mini month grids on one landscape sheet for long-range planning.',
+    orientation: 'landscape',
+    fields: [
+      T.number('year', 'Year', { default: () => new Date().getFullYear(), step: '1' }),
+      calendarWeekStartOptions(),
+    ],
+    render(doc) {
+      const now = new Date();
+      const yearValue = Number(doc.year);
+      const year = Number.isInteger(yearValue) && yearValue >= 1900 && yearValue <= 2200 ? yearValue : now.getFullYear();
+      const weekStart = String(doc.weekStart) === '0' ? 0 : 1;
+      return shell(doc, `
+        <div class="cal-title">${year} · Year planner</div>
+        <div class="cal-year">
+          ${MONTHS.map((name, month) => `<section class="cal-mini-month">
+            <div class="cal-mini-title">${esc(name)} ${year}</div>
+            ${calendarMonthGrid(year, month, weekStart, { mini: true })}
+          </section>`).join('')}
+        </div>`);
+    },
+  },
 ];
 
 const TEMPLATE_MAP = new Map(TEMPLATES.map((template) => [template.id, template]));
@@ -1249,6 +1736,7 @@ const printState = {
 };
 
 function resolveFieldDefault(field) {
+  if (typeof field.default === 'function') return field.default();
   if (field.default !== undefined) return field.default;
   if (field.type === 'date') return todayISO();
   if (field.type === 'number') return 0;
@@ -1355,7 +1843,7 @@ export async function renderPrints(view, ctx) {
       <div class="page-head-text">
         <div class="page-eyebrow">${icon('prints', 13)} Office</div>
         <h1>Utility Prints</h1>
-        <p class="page-sub">Professional, printable templates for invoices, letters, HR forms, operations and events. Edit, preview and print — everything stays on your device.</p>
+        <p class="page-sub">Professional, printable templates for finance, planning, operations and events. Edit, preview and print — everything stays on your device.</p>
       </div>
       <div class="page-actions">
         <button class="btn" data-action="new-draft">${icon('plus', 16)} New</button>
@@ -1558,7 +2046,7 @@ export async function renderPrints(view, ctx) {
   const removeSaved = async (id) => {
     const record = store.get('prints', id);
     if (!record) return;
-    const ok = await confirmDialog({ title: 'Delete saved document?', message: `“${record.name || 'Document'}” will be removed. This cannot be undone.`, confirmText: 'Delete', danger: true });
+    const ok = await confirmDialog({ title: 'Delete saved document?', message: `“${escapeHtml(record.name || 'Document')}” will be removed. This cannot be undone.`, confirmText: 'Delete', danger: true });
     if (!ok) return;
     await store.remove('prints', id);
     if (printState.draft.id === id) printState.draft.id = null;

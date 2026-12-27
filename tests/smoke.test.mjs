@@ -84,6 +84,23 @@ function createDom(bundle, errors) {
   // and music modules' error handling without hitting the network.
   window.fetch = async (url) => {
     const target = String(url);
+    if (target === 'https://example.com/story') {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => `<!doctype html><html><head><title>Reader modal test story</title></head><body>
+          <header class="site-header"><nav>Site menu and subscription links</nav></header>
+          <main><article class="story-body">
+            <h1>Reader modal test story</h1>
+            <p>This extracted article paragraph verifies that the Taskio newspaper reader displays article text inside the modal without loading the full publisher website.</p>
+            <p>A second paragraph keeps the extracted body comfortably above the minimum length so the reader can render clean article blocks instead of site navigation.</p>
+            <p>Additional reporting notes confirm that sidebars, footers, scripts and advertising labels are removed before the reader shows the heading and article.</p>
+          </article></main>
+          <footer class="site-footer">Footer advertisement and copyright notice</footer>
+        </body></html>`,
+        json: async () => ({}),
+      };
+    }
     if (target.includes('news.google.com') || target.includes('allorigins') || target.includes('rss2json') || target.includes('codetabs') || target.includes('jina.ai') || target.includes('feed2json') || target.includes('youtube.com') || target.includes('radio-browser')) {
       return { ok: false, status: 503, text: async () => '', json: async () => ({}) };
     }
@@ -152,24 +169,27 @@ test('the full Taskio app boots and every module renders without errors', { time
       assert.equal(errors.length, before, `${route} should not raise runtime errors: ${errors.slice(before).join(' | ')}`);
     }
 
-    // Newspaper: clicking an article opens the 3/4-screen in-app reader with a close button.
+    // Newspaper: clicking an article opens the in-app article-only reader with a close button.
     window.location.hash = '#/newspaper';
     await sleep(650);
     const storyLink = document.querySelector('[data-news-open]');
     assert.ok(storyLink, 'cached headline should render an article link');
     storyLink.click();
-    await sleep(150);
+    await sleep(250);
     const readerModal = document.querySelector('.modal.news-reader-modal');
     assert.ok(readerModal, 'article should open in the reader modal');
     assert.ok(readerModal.querySelector('.modal-close'), 'reader modal should have a close button');
-    const readerFrame = readerModal.querySelector('.news-reader-frame');
-    assert.ok(readerFrame, 'reader modal should embed the article frame');
-    assert.equal(readerFrame.tagName, 'IFRAME', 'web builds use an iframe for articles');
+    assert.ok(readerModal.querySelector('.news-reader-article'), 'reader should render an article body container');
+    assert.equal(readerModal.querySelector('iframe, webview'), null, 'reader must not embed the full publisher site');
+    const readerText = readerModal.querySelector('.news-reader-content')?.textContent || '';
+    assert.match(readerText, /extracted article paragraph/i, 'reader should show extracted article text');
+    assert.match(readerText, /second paragraph/i, 'reader should show multiple article paragraphs');
+    assert.ok(!/Site menu|Footer advertisement/i.test(readerText), 'reader should strip publisher site chrome');
     readerModal.querySelector('[data-news-reader-close]')?.click();
     await sleep(100);
     assert.equal(document.querySelector('.modal.news-reader-modal'), null, 'reader close button should dismiss the modal');
 
-    // Music: the YouTube stage includes the white Taskio Ads mask for the video.
+    // Music: the YouTube stage includes the compact Taskio Ads mask while the player stays tiny.
     window.location.hash = '#/music';
     await sleep(650);
     document.querySelector('[data-music-tab="youtube"]')?.click();
@@ -178,6 +198,7 @@ test('the full Taskio app boots and every module renders without errors', { time
     assert.ok(adMask, 'YouTube stage should include the Taskio Ads mask');
     assert.match(adMask.textContent, /Taskio Ads/);
     assert.equal(adMask.hidden, true, 'ad mask is hidden until a video is loaded');
+    assert.ok(document.querySelector('.yt-stage'), 'YouTube stage should stay mounted');
 
     for (const section of ['appearance', 'profile', 'formats', 'news', 'notifications', 'security', 'backup', 'sync', 'data', 'shortcuts', 'about']) {
       const before = errors.length;

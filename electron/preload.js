@@ -27,4 +27,8 @@ contextBridge.exposeInMainWorld('taskioDesktop', {
   app: {
     info: () => ipcRenderer.invoke('taskio:app:info'),
   },
+  news: {
+    fetchArticle: (url) => ipcRenderer.invoke('taskio:news:fetchArticle', url),
+    fetchArticleMarkdown: (url) => ipcRenderer.invoke('taskio:news:fetchArticleMarkdown', url),
+  },
 });

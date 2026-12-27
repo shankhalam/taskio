@@ -189,8 +189,8 @@ Serve the app with `python3 -m http.server 8080` and open `http://localhost:8080
 
 - [ ] The removed `#/planner` route falls back to Dashboard and no sidebar/search entry exists for Calendar & Task Planner.
 - [ ] Newspaper country/language changes from Settings and language selector refresh headlines; grid/cards/list switch; loading, empty, cached offline and error/retry states; dedupe headlines.
-- [ ] Clicking an article card, headline, thumbnail or Read article opens the in-app reader at 3/4 window size with a close button, Escape/backdrop close, and an Open original fallback; desktop uses the isolated webview and web uses the sandboxed iframe.
-- [ ] Music Player plays/stops radio, handles unavailable streams with a clear error, supports volume and track info; YouTube tab embeds official privacy-enhanced player where network allows, resolves error 153 in desktop builds, and covers the video with the white Taskio Ads mask while audio plays.
+- [ ] Clicking an article card, headline, thumbnail or Read article opens the in-app reader at 3/4 window size filled by the article heading and extracted body text, with a close button, Escape/backdrop close, and an Open original fallback; no full publisher site, iframe or webview is embedded. Desktop resolves Google News redirects and fetches article HTML through the main-process bridge; blocked publishers show the clean summary fallback.
+- [ ] Music Player plays/stops radio, handles unavailable streams with a clear error, supports volume and track info; YouTube tab embeds the official privacy-enhanced player where network allows, resolves error 153 in desktop builds, keeps the player mounted in a 2×2 transparent hidden area inside the compact white Taskio Ads panel, and continues playing audio while the video is invisible.
 - [ ] QR generation updates live for text/Wi-Fi/contact presets; QR and barcode formats validate input; colours/sizes apply; PNG/SVG downloads work; scan-test on a phone.
 - [ ] Notes Dashboard card stays inside its bounds with long titles, timestamps and narrow viewports.
 

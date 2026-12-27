@@ -123,6 +123,304 @@ function registerAppProtocol() {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Newspaper article reader                                                    */
+/* -------------------------------------------------------------------------- */
+
+const READER_MAX_HTML_BYTES = 3_500_000;
+const READER_MAX_TEXT_BYTES = 900_000;
+const READER_TIMEOUT_MS = 16_000;
+const READER_JINA_TIMEOUT_MS = 22_000;
+const READER_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
+const googleNewsUrlCache = new Map();
+
+function isPrivateIpv4(host) {
+  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) || /^0\./.test(host)) return true;
+  const private172 = /^172\.(\d+)\./.exec(host);
+  if (private172 && Number(private172[1]) >= 16 && Number(private172[1]) <= 31) return true;
+  const carrierNat = /^100\.(\d+)\./.exec(host);
+  return Boolean(carrierNat && Number(carrierNat[1]) >= 64 && Number(carrierNat[1]) <= 127);
+}
+
+function isPrivateReaderHost(hostname) {
+  const raw = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!raw) return true;
+  if (raw === 'localhost' || raw.endsWith('.localhost') || raw.endsWith('.local')) return true;
+  if (!raw.includes(':')) return isPrivateIpv4(raw);
+  // IPv6 literals: loopback, unspecified, unique-local (fc00::/7),
+  // link-local (fe80::/10) and IPv4-mapped addresses.
+  if (raw === '::' || raw === '::1' || /^(0:){7}0*1$/.test(raw)) return true;
+  if (/^f[cd][0-9a-f]{0,2}:/.test(raw)) return true;
+  if (/^fe[89ab][0-9a-f]?:/.test(raw)) return true;
+  const mappedDotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(raw);
+  if (mappedDotted) return isPrivateIpv4(mappedDotted[1]);
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(raw);
+  if (mappedHex) {
+    const high = parseInt(mappedHex[1], 16);
+    const low = parseInt(mappedHex[2], 16);
+    const ipv4 = `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+    return isPrivateIpv4(ipv4);
+  }
+  return false;
+}
+
+function normalizeReaderUrl(value) {
+  try {
+    const parsed = new URL(String(value || '').trim());
+    if (!/^https?:$/.test(parsed.protocol)) return '';
+    if (parsed.username || parsed.password) return '';
+    if (isPrivateReaderHost(parsed.hostname)) return '';
+    if (parsed.href.length > 2048) return '';
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+
+function isGoogleNewsArticleUrl(value) {
+  try {
+    const parsed = new URL(value);
+    return /(^|\.)news\.google\.com$/i.test(parsed.hostname) && /\/articles\//.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = READER_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readResponseText(response, maxBytes = READER_MAX_HTML_BYTES) {
+  if (!response) return '';
+  const body = response.body;
+  if (!body || typeof body.getReader !== 'function') {
+    const text = await response.text();
+    return text.length > maxBytes ? text.slice(0, maxBytes) : text;
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let total = 0;
+  let text = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || !value.length) continue;
+      const remaining = maxBytes - total;
+      if (remaining <= 0) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        break;
+      }
+      const slice = value.length > remaining ? value.subarray(0, remaining) : value;
+      text += decoder.decode(slice, { stream: true });
+      total += slice.length;
+      if (slice.length < value.length) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        break;
+      }
+    }
+  } catch { /* return what was read */ }
+  text += decoder.decode();
+  return text;
+}
+
+async function fetchPublicPage(url, maxBytes = READER_MAX_HTML_BYTES) {
+  let current = normalizeReaderUrl(url);
+  if (!current) return null;
+  for (let hop = 0; hop <= 5; hop += 1) {
+    const response = await fetchWithTimeout(current, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: READER_HEADERS,
+    });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location');
+      if (!location) return null;
+      let next = '';
+      try { next = new URL(location, current).href; } catch { return null; }
+      current = normalizeReaderUrl(next);
+      if (!current) return null;
+      continue;
+    }
+    if (!response.ok) return { response, url: current, status: response.status };
+    const type = String(response.headers.get('content-type') || '').toLowerCase();
+    if (type && !/html|xml/.test(type)) return { response, url: current, status: response.status };
+    const html = await readResponseText(response, maxBytes);
+    return { response, url: current, status: response.status, html };
+  }
+  return null;
+}
+
+function parseBatchExecuteUrl(text) {
+  const source = String(text || '');
+  const candidates = [];
+  const firstBracket = source.indexOf('[');
+  if (firstBracket >= 0) candidates.push(source.slice(firstBracket).trim());
+  for (const line of source.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('[[')) candidates.push(trimmed);
+  }
+  const visit = (value) => {
+    if (!value) return '';
+    if (typeof value === 'string') {
+      if (!value.includes('garturlres')) return '';
+      try {
+        const found = visit(JSON.parse(value));
+        if (found) return found;
+      } catch { /* fall through to regex */ }
+      const match = /garturlres[^\w]+?(https?:\/\/[^"\\]+)/.exec(value);
+      return match ? match[1].replace(/\\\//g, '/').replace(/\\u0026/gi, '&') : '';
+    }
+    if (Array.isArray(value)) {
+      if (value[0] === 'garturlres' && typeof value[1] === 'string' && /^https?:\/\//.test(value[1])) return value[1];
+      for (const entry of value) {
+        const found = visit(entry);
+        if (found) return found;
+      }
+      return '';
+    }
+    if (typeof value === 'object') {
+      for (const entry of Object.values(value)) {
+        const found = visit(entry);
+        if (found) return found;
+      }
+    }
+    return '';
+  };
+  for (const candidate of candidates) {
+    try {
+      const found = visit(JSON.parse(candidate));
+      if (found) return found;
+    } catch { /* try the next candidate */ }
+  }
+  const match = /garturlres(?:\\?"|\s)*[:,]?(?:\\?"|\s)*\"(https?:\/\/[^"\\]+)/.exec(source);
+  return match ? match[1].replace(/\\\//g, '/').replace(/\\u0026/gi, '&') : '';
+}
+
+async function resolveGoogleNewsUrl(inputUrl) {
+  if (!isGoogleNewsArticleUrl(inputUrl)) return inputUrl;
+  if (googleNewsUrlCache.has(inputUrl)) return googleNewsUrlCache.get(inputUrl);
+  try {
+    const parsed = new URL(inputUrl);
+    const articleId = parsed.pathname.split('/').filter(Boolean).pop();
+    if (!articleId) return inputUrl;
+    const hl = parsed.searchParams.get('hl') || 'en-US';
+    const gl = parsed.searchParams.get('gl') || 'US';
+    const ceid = parsed.searchParams.get('ceid') || 'US:en';
+    const pageUrl = new URL(`https://news.google.com/rss/articles/${encodeURIComponent(articleId)}`);
+    pageUrl.searchParams.set('hl', hl);
+    pageUrl.searchParams.set('gl', gl);
+    pageUrl.searchParams.set('ceid', ceid);
+    const page = await fetchPublicPage(pageUrl.href, 1_400_000);
+    const html = page?.html || '';
+    const signature = /data-n-a-sg="([^"]+)"/.exec(html)?.[1];
+    const timestamp = /data-n-a-ts="([^"]+)"/.exec(html)?.[1];
+    if (!signature || !timestamp) return inputUrl;
+    const context = [
+      ['X', 'X', ['X', 'X'], null, null, 1, 1, ceid, null, 1, null, null, null, null, null, 0, 1],
+      'X', 'X', 1, [1, 1, 1], 1, 1, null, 0, 0, null, 0,
+    ];
+    const inner = ['garturlreq', context, articleId, Number(timestamp), signature];
+    const envelope = [['Fbv4je', JSON.stringify(inner), null, '0']];
+    const body = `f.req=${encodeURIComponent(JSON.stringify([envelope]))}`;
+    const response = await fetchWithTimeout('https://news.google.com/_/DotsSplashUi/data/batchexecute', {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        ...READER_HEADERS,
+      },
+      body,
+    }, READER_TIMEOUT_MS);
+    if (!response.ok) return inputUrl;
+    const text = await readResponseText(response, 200_000);
+    const decoded = normalizeReaderUrl(parseBatchExecuteUrl(text));
+    if (!decoded) return inputUrl;
+    googleNewsUrlCache.set(inputUrl, decoded);
+    if (googleNewsUrlCache.size > 200) {
+      const oldest = googleNewsUrlCache.keys().next().value;
+      googleNewsUrlCache.delete(oldest);
+    }
+    return decoded;
+  } catch {
+    return inputUrl;
+  }
+}
+
+async function fetchJinaReader(url) {
+  try {
+    const response = await fetchWithTimeout(`https://r.jina.ai/${url}`, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'curl/8.0',
+        Accept: 'text/plain',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    }, READER_JINA_TIMEOUT_MS);
+    if (!response.ok) return '';
+    const text = await readResponseText(response, READER_MAX_TEXT_BYTES);
+    const trimmed = text.trim();
+    if (trimmed.length < 120) return '';
+    return /Markdown Content:/i.test(trimmed) || trimmed.length > 200 ? trimmed : '';
+  } catch {
+    return '';
+  }
+}
+
+async function fetchArticleHtml(inputUrl) {
+  const safeUrl = normalizeReaderUrl(inputUrl);
+  if (!safeUrl) return { ok: false, error: 'Only public http(s) article links can be opened.' };
+  let targetUrl = safeUrl;
+  try { targetUrl = await resolveGoogleNewsUrl(safeUrl); } catch { targetUrl = safeUrl; }
+  if (isGoogleNewsArticleUrl(targetUrl)) {
+    return { ok: false, error: 'Could not resolve the Google News article link.' };
+  }
+  try {
+    const page = await fetchPublicPage(targetUrl);
+    if (page?.html) {
+      return { ok: true, url: page.url || targetUrl, html: page.html };
+    }
+    const markdown = await fetchJinaReader(targetUrl);
+    if (markdown) return { ok: true, url: targetUrl, html: '', markdown };
+    return { ok: false, error: 'The article could not be downloaded.' };
+  } catch (error) {
+    try {
+      const markdown = await fetchJinaReader(targetUrl);
+      if (markdown) return { ok: true, url: targetUrl, html: '', markdown };
+    } catch { /* ignore */ }
+    return { ok: false, error: error?.message || 'The article could not be downloaded.' };
+  }
+}
+
+async function fetchArticleMarkdown(inputUrl) {
+  const safeUrl = normalizeReaderUrl(inputUrl);
+  if (!safeUrl) return { ok: false, error: 'Only public http(s) article links can be opened.' };
+  let targetUrl = safeUrl;
+  try { targetUrl = await resolveGoogleNewsUrl(safeUrl); } catch { targetUrl = safeUrl; }
+  if (isGoogleNewsArticleUrl(targetUrl)) {
+    return { ok: false, error: 'Could not resolve the Google News article link.' };
+  }
+  const markdown = await fetchJinaReader(targetUrl);
+  if (!markdown) return { ok: false, error: 'The article text could not be extracted.' };
+  return { ok: true, url: targetUrl, markdown };
+}
+
+function registerNewsHandlers() {
+  ipcMain.handle('taskio:news:fetchArticle', async (_event, url) => fetchArticleHtml(url));
+  ipcMain.handle('taskio:news:fetchArticleMarkdown', async (_event, url) => fetchArticleMarkdown(url));
+}
+
+/* -------------------------------------------------------------------------- */
 /* SQLite                                                                      */
 /* -------------------------------------------------------------------------- */
 
@@ -254,37 +552,8 @@ function createWindow() {
       webSecurity: true,
       allowRunningInsecureContent: false,
       spellcheck: true,
-      webviewTag: true,
+      webviewTag: false,
     },
-  });
-
-  // Article reader webviews: lock them down to remote http(s) pages with no
-  // preload, no Node.js and no nested webviews. Popups open in the browser.
-  mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-    if (!/^https?:\/\//i.test(params.src || '')) {
-      event.preventDefault();
-      return;
-    }
-    delete webPreferences.preload;
-    delete webPreferences.preloadURL;
-    webPreferences.nodeIntegration = false;
-    webPreferences.contextIsolation = true;
-    webPreferences.sandbox = true;
-    webPreferences.webSecurity = true;
-    webPreferences.allowRunningInsecureContent = false;
-    webPreferences.webviewTag = false;
-  });
-  mainWindow.webContents.on('did-attach-webview', (_event, contents) => {
-    contents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:/i.test(url)) shell.openExternal(url);
-      return { action: 'deny' };
-    });
-    contents.on('will-navigate', (event, url) => {
-      if (!/^https?:/i.test(url)) event.preventDefault();
-    });
-    contents.on('will-redirect', (event, url) => {
-      if (!/^https?:/i.test(url)) event.preventDefault();
-    });
   });
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
@@ -425,6 +694,7 @@ if (!gotLock) {
     registerAppProtocol();
     installYouTubeReferer();
     registerDatabaseHandlers();
+    registerNewsHandlers();
     buildMenu();
     createWindow();
 

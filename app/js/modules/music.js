@@ -5,9 +5,9 @@
    • Radio plays directly from public stream URLs (curated stations, search
      via the community Radio Browser directory, or your own stream URL).
    • YouTube uses the official embedded player. YouTube's official API does
-     not allow audio-only/background playback, so the video element remains
-     mounted but is masked by a white Taskio Ads panel while audio plays.
-     Taskio never extracts, downloads or stores copyrighted audio.
+     not allow audio-only/background playback, so the player remains mounted
+     in a tiny transparent hidden area behind a compact Taskio Ads panel while
+     audio plays. Taskio never extracts, downloads or stores copyrighted audio.
    • Audio is streamed only. Nothing is recorded or saved to disk.
    ========================================================================== */
 
@@ -241,7 +241,7 @@ export async function renderMusic(view) {
             <input type="range" id="yt-volume" min="0" max="1" step="0.01" value="${state.ytVolume}" aria-label="YouTube volume" />
             <span class="tiny subtle" id="yt-volume-label">${Math.round(state.ytVolume * 100)}%</span>
           </div>
-          <p class="hint music-note">${icon('info', 13)} Audio plays through YouTube’s official embedded player while the video is covered by a white Taskio Ads panel. Taskio does not extract, download or store YouTube audio.</p>
+          <p class="hint music-note">${icon('info', 13)} Audio plays through YouTube’s official embedded player while the video stays mounted in a tiny hidden area and a compact Taskio Ads panel is shown. Taskio does not extract, download or store YouTube audio.</p>
         </div>
       </section>
     </div>`;
@@ -250,6 +250,7 @@ export async function renderMusic(view) {
   const stationListEl = $id('station-list');
   const searchResultsEl = $id('radio-search-results');
   const ytListEl = $id('yt-list');
+  const ytStage = $id('yt-stage');
   const ytFrameHost = $id('yt-frame-host');
   const ytPlaceholder = $id('yt-placeholder');
   const ytAdMask = $id('yt-ad-mask');
@@ -546,6 +547,7 @@ export async function renderMusic(view) {
       ytIframe = null;
     }
     if (ytAdMask) ytAdMask.hidden = true;
+    ytStage?.classList.remove('is-active');
     state.ytLoadedId = '';
     state.ytPlaying = false;
   }
@@ -581,6 +583,8 @@ export async function renderMusic(view) {
     iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(item.id)}?enablejsapi=1&playsinline=1&rel=0&modestbranding=1&autoplay=0&origin=${origin}`;
     iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
     iframe.setAttribute('allowfullscreen', '');
+    iframe.setAttribute('tabindex', '-1');
+    iframe.setAttribute('aria-hidden', 'true');
     iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
     iframe.addEventListener('load', () => {
       if (ytIframe !== iframe) return;
@@ -606,6 +610,7 @@ export async function renderMusic(view) {
     ytFrameHost.append(iframe);
     ytIframe = iframe;
     if (ytAdMask) ytAdMask.hidden = false;
+    ytStage?.classList.add('is-active');
     state.ytLoadedId = item.id;
     const fallback = $id('yt-fallback');
     if (fallback) fallback.href = `https://www.youtube.com/watch?v=${encodeURIComponent(item.id)}`;

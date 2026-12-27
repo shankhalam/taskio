@@ -932,31 +932,39 @@
 .music-note { display: flex; align-items: flex-start; gap: 6px; max-width: 520px; margin: 0 auto; text-align: left; font-size: 11px; line-height: 1.55; }
 .music-note svg { flex: none; margin-top: 2px; }
 .yt-stage {
-  position: relative; width: 100%; aspect-ratio: 16 / 9;
+  position: relative; width: 100%; min-height: 132px;
   border: 1px solid var(--border); border-radius: 14px;
   background: #0b0d14; overflow: hidden;
   display: flex; align-items: center; justify-content: center;
+  transition: min-height var(--dur) var(--ease);
 }
+.yt-stage.is-active { min-height: 84px; }
 .yt-placeholder {
   position: absolute; inset: 0; z-index: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
-  padding: 16px; color: #cbd2e4; text-align: center; font-size: 12px;
+  padding: 12px 16px; color: #cbd2e4; text-align: center; font-size: 12px;
 }
 .yt-placeholder[hidden] { display: none !important; }
-.yt-placeholder svg { width: 42px; height: 42px; opacity: .8; }
+.yt-placeholder svg { width: 34px; height: 34px; opacity: .8; }
 .yt-placeholder strong { color: #fff; font-size: 13.5px; }
-.yt-frame, .yt-stage iframe { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; border: 0; }
+/* The official player stays mounted for audio, but occupies only a tiny
+   transparent corner so the video itself is never visible. */
+.yt-frame, .yt-stage iframe {
+  position: absolute; left: 0; top: 0; z-index: 1;
+  width: 2px; height: 2px; min-width: 0; min-height: 0;
+  border: 0; opacity: 0; pointer-events: none; overflow: hidden;
+}
 .yt-ad-mask {
   position: absolute; inset: 0; z-index: 2;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
-  padding: 16px; border-radius: inherit;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  padding: 10px 14px; border-radius: inherit;
   background: #ffffff; color: #111827; text-align: center;
   user-select: none;
 }
 .yt-ad-mask[hidden] { display: none !important; }
-.yt-ad-kicker { font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: #6b7280; }
-.yt-ad-mask strong { font-size: clamp(26px, 4.2vw, 46px); font-weight: 820; letter-spacing: -.035em; line-height: 1; }
-.yt-ad-note { font-size: 11.5px; color: #6b7280; }
+.yt-ad-kicker { font-size: 9.5px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: #6b7280; }
+.yt-ad-mask strong { font-size: clamp(20px, 2.8vw, 28px); font-weight: 820; letter-spacing: -.035em; line-height: 1; }
+.yt-ad-note { font-size: 11px; color: #6b7280; }
 
 @media (max-width: 960px) {
   .music-layout { grid-template-columns: 1fr; }
@@ -1081,12 +1089,10 @@
   flex-direction: column;
   overflow: hidden;
 }
-.modal.news-reader-modal .modal-head { flex: none; }
+.modal.news-reader-modal .modal-head { flex: none; padding-bottom: 12px; }
 .modal.news-reader-modal .modal-head h2 {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  font-size: var(--text-xl);
+  line-height: 1.28;
   overflow-wrap: anywhere;
 }
 .modal.news-reader-modal .modal-body {
@@ -1097,20 +1103,43 @@
 }
 .modal.news-reader-modal .modal-foot { flex: none; }
 .news-reader-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
-.news-reader-frame-wrap {
-  position: relative; flex: 1; min-width: 0; min-height: 0;
-  border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
-  background: #ffffff;
+.news-reader-article {
+  flex: 1; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column;
+  padding: 20px 26px 28px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface);
+  overflow-y: auto; overflow-x: hidden;
+  scrollbar-gutter: stable;
 }
-.news-reader-frame { display: block; width: 100%; height: 100%; border: 0; background: #ffffff; }
+.news-reader-content {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column; gap: 14px;
+  font-size: 15px; line-height: 1.75; color: var(--text);
+  overflow-wrap: anywhere;
+}
+.news-reader-content p { margin: 0; }
+.news-reader-subhead { margin: 10px 0 0; font-size: 17px; font-weight: 680; line-height: 1.35; }
+.news-reader-list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.news-reader-quote {
+  margin: 0; padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--surface-2); color: var(--text-2);
+}
 .news-reader-loading {
-  position: absolute; inset: 0; z-index: 1;
+  flex: 1; min-height: 180px;
   display: flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 24px; background: #ffffff; color: #374151;
+  padding: 24px; color: var(--text-3);
   font-size: 12.5px; text-align: center;
 }
-.news-reader-loading[hidden] { display: none !important; }
-.news-reader-loading.is-fallback { color: #4b5563; }
+.news-reader-fallback {
+  margin: auto 0; min-height: 180px;
+  display: flex; flex-direction: column; justify-content: center; gap: 12px;
+  color: var(--text-2); font-size: 13.5px; line-height: 1.65;
+}
+.news-reader-fallback-summary { margin: 0; font-size: 15px; color: var(--text); }
+.news-reader-fallback-text { margin: 0; }
 .news-reader-fallback-text a { color: var(--accent-text); font-weight: 600; }
 .news-reader-source { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 11.5px; }
 .news-reader-source svg { width: 14px; height: 14px; }
@@ -1120,6 +1149,7 @@
   .modal.news-reader-modal .modal-head { padding: 14px 14px 10px; }
   .modal.news-reader-modal .modal-body { padding: 0 10px 10px; }
   .modal.news-reader-modal .modal-foot { padding: 10px 14px; flex-wrap: wrap; }
+  .news-reader-article { padding: 16px 16px 22px; }
   .news-reader-source { flex-basis: 100%; }
 }
 

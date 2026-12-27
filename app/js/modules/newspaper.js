@@ -5,8 +5,9 @@
    • Country is chosen in Settings; language is chosen in this section.
    • Grid, cards and list layouts, five topic filters and manual refresh.
    • Headlines are cached locally so the last edition is readable offline.
-   • Links open in an in-app reader panel (three-quarters of the window) with
-     a close button; nothing is rewritten or stored beyond the local headline
+   • Links open in an in-app article reader with a close button. The reader
+     extracts and shows only the article heading and text (never the full
+     publisher site); nothing is rewritten or stored beyond the local headline
      cache.
    ========================================================================== */
 
@@ -18,6 +19,7 @@ import {
   NEWS_TOPICS, getNewsCountry, getNewsLanguage, fetchNews,
   saveNewsCache, loadNewsCache, canonicalUrl, dedupeNews, sortNews,
 } from '../core/news.js';
+import { extractArticleFromHtml, parseReaderMarkdown, fetchArticleForWeb } from '../core/reader.js';
 
 const LAYOUTS = [
   { id: 'grid', label: 'Grid', icon: 'layout' },
@@ -351,11 +353,67 @@ export async function renderNewspaper(view) {
   /* ------------------------------ reader modal ----------------------------- */
 
   let readerHandle = null;
+  let readerRequestSeq = 0;
 
   const closeReader = () => {
     const handle = readerHandle;
     readerHandle = null;
+    readerRequestSeq += 1;
     if (handle) handle.close();
+  };
+
+  const renderReaderBlocks = (blocks) => {
+    const parts = [];
+    let inList = false;
+    const closeList = () => {
+      if (!inList) return;
+      parts.push('</ul>');
+      inList = false;
+    };
+    for (const block of blocks || []) {
+      const type = block?.type || 'p';
+      const text = escapeHtml(block?.text || '');
+      if (!text) continue;
+      if (type === 'li') {
+        if (!inList) { parts.push('<ul class="news-reader-list">'); inList = true; }
+        parts.push(`<li>${text}</li>`);
+        continue;
+      }
+      closeList();
+      if (type === 'h') parts.push(`<h2 class="news-reader-subhead">${text}</h2>`);
+      else if (type === 'quote') parts.push(`<blockquote class="news-reader-quote">${text}</blockquote>`);
+      else parts.push(`<p>${text}</p>`);
+    }
+    closeList();
+    return parts.join('');
+  };
+
+  const loadReaderArticle = async (url) => {
+    const bridge = window.taskioDesktop?.news;
+    if (bridge?.fetchArticle) {
+      try {
+        const result = await bridge.fetchArticle(url);
+        if (result?.ok) {
+          if (result.html) {
+            const article = extractArticleFromHtml(result.html, { url: result.url || url });
+            if (article) return article;
+          }
+          if (result.markdown) {
+            const article = parseReaderMarkdown(result.markdown);
+            if (article) return article;
+          }
+        }
+      } catch { /* try the markdown fallback below */ }
+      try {
+        const fallback = await bridge.fetchArticleMarkdown?.(url);
+        if (fallback?.ok && fallback.markdown) {
+          const article = parseReaderMarkdown(fallback.markdown);
+          if (article) return article;
+        }
+      } catch { /* fall through to the clean reader fallback */ }
+      return null;
+    }
+    return fetchArticleForWeb(url);
   };
 
   const openArticleReader = (item) => {
@@ -363,59 +421,29 @@ export async function renderNewspaper(view) {
     if (!link) return;
     closeReader();
 
-    const isDesktop = Boolean(window.taskioDesktop?.isDesktop);
+    const requestId = ++readerRequestSeq;
     const body = document.createElement('div');
     body.className = 'news-reader-body';
-
-    const frameWrap = document.createElement('div');
-    frameWrap.className = 'news-reader-frame-wrap';
-
-    let frame;
-    if (isDesktop) {
-      frame = document.createElement('webview');
-      frame.className = 'news-reader-frame';
-      frame.setAttribute('partition', 'taskio-news');
-      frame.setAttribute('allowpopups', '');
-      frame.setAttribute('webpreferences', 'contextIsolation=yes,sandbox=yes,nodeIntegration=no');
-      frame.setAttribute('src', link);
-      frame.setAttribute('title', item.title || 'Article');
-    } else {
-      frame = document.createElement('iframe');
-      frame.className = 'news-reader-frame';
-      frame.setAttribute('src', link);
-      frame.setAttribute('title', item.title || 'Article');
-      frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-      frame.setAttribute('allowfullscreen', '');
-      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox');
-    }
-
-    const loading = document.createElement('div');
-    loading.className = 'news-reader-loading';
-    loading.setAttribute('role', 'status');
-    loading.innerHTML = `<span class="spinner" style="width:16px;height:16px;border-width:2px"></span><span>Loading article…</span>`;
-    let loadTimer = null;
-    const showFallback = () => {
-      clearTimeout(loadTimer);
-      loading.innerHTML = `<span class="news-reader-fallback-text">This article could not be shown inside the reader. Some publishers block embedded viewing. You can still <a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">open the original article</a>.</span>`;
-      loading.classList.add('is-fallback');
-      loading.hidden = false;
-    };
-    const markLoaded = () => {
-      clearTimeout(loadTimer);
-      loading.hidden = true;
-    };
-    loadTimer = setTimeout(showFallback, 15000);
-    frame.addEventListener('load', markLoaded);
-    frame.addEventListener('did-finish-load', markLoaded);
-    frame.addEventListener('did-fail-load', (event) => {
-      if (event.errorCode === -3) return;
-      showFallback();
-    });
-
-    frameWrap.append(frame, loading);
-    body.append(frameWrap);
+    body.innerHTML = `
+      <article class="news-reader-article" data-news-reader-article>
+        <div class="news-reader-content" data-news-reader-content>
+          <div class="news-reader-loading" role="status">
+            <span class="spinner" style="width:16px;height:16px;border-width:2px"></span>
+            <span>Loading article…</span>
+          </div>
+        </div>
+      </article>`;
 
     let handle = null;
+    const isCurrent = () => requestId === readerRequestSeq && body.isConnected;
+    const setReaderTitle = (title) => {
+      const clean = String(title || '').trim();
+      if (!clean) return;
+      const heading = handle?.modal?.querySelector('.modal-head h2');
+      if (heading) heading.textContent = clean;
+      handle?.modal?.setAttribute('aria-label', clean);
+    };
+
     handle = openModal({
       title: item.title || 'Article',
       subtitle: [item.source || 'News', item.publishedAt ? fmtDateTime(item.publishedAt) : ''].filter(Boolean).join(' · '),
@@ -429,13 +457,45 @@ export async function renderNewspaper(view) {
         footer?.querySelector('[data-news-reader-close]')?.addEventListener('click', () => handle?.close());
       },
       onClose: () => {
-        clearTimeout(loadTimer);
-        try { frame.removeAttribute('src'); } catch { /* ignore */ }
-        frame.remove();
         if (readerHandle === handle) readerHandle = null;
+        readerRequestSeq += 1;
       },
     });
     readerHandle = handle;
+
+    const contentEl = body.querySelector('[data-news-reader-content]');
+    const showFallback = (message) => {
+      if (!isCurrent() || !contentEl) return;
+      body.setAttribute('data-reader-state', 'fallback');
+      const summary = String(item.summary || '').trim();
+      contentEl.innerHTML = `
+        <div class="news-reader-fallback">
+          ${summary ? `<p class="news-reader-fallback-summary">${escapeHtml(summary)}</p>` : ''}
+          <p class="news-reader-fallback-text">
+            ${escapeHtml(message || 'The article text could not be extracted from this publisher.')}
+            <a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">Open the original article</a>.
+          </p>
+        </div>`;
+    };
+
+    (async () => {
+      if (isOffline()) {
+        showFallback('You are offline. Headlines stay readable, but the full article needs a connection.');
+        return;
+      }
+      let article = null;
+      try {
+        article = await loadReaderArticle(link);
+      } catch { article = null; }
+      if (!isCurrent() || !contentEl) return;
+      if (!article || !Array.isArray(article.blocks) || !article.blocks.length) {
+        showFallback();
+        return;
+      }
+      setReaderTitle(article.title || item.title);
+      contentEl.innerHTML = renderReaderBlocks(article.blocks);
+      body.setAttribute('data-reader-state', 'ready');
+    })();
   };
 
   /* -------------------------------- events -------------------------------- */

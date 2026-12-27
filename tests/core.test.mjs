@@ -31,6 +31,7 @@ import {
   fmtDate, monthMatrix, startOfWeek, weekDays, addMonths, toISODate, parseDate,
   sanitizeHtml, todayISO,
 } from '../app/js/core/utils.js';
+import { extractArticleFromHtml, parseReaderMarkdown } from '../app/js/core/reader.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -419,6 +420,62 @@ test('fetchNews parses feeds, falls back to the proxy on CORS-style failures and
     () => fetchNews({ country: 'IN', language: 'en', topics: ['top'], proxy: DEFAULT_NEWS_PROXY, fetchImpl: busyFetch, timeoutMs: 200 }),
     /news relay is busy|Could not load news feeds/i
   );
+});
+
+test('newspaper reader extracts only the article heading and body blocks', () => {
+  const html = `<!doctype html><html><head>
+    <title>City opens new library - Daily Local</title>
+    <script>window.ads = 'do not include';</script>
+    <style>.ad { display: block; }</style>
+  </head><body>
+    <header class="site-header"><nav>Home World Sports Subscribe</nav></header>
+    <aside class="sidebar"><h3>Trending</h3><a href="/x">Another story</a></aside>
+    <main>
+      <article class="story-body">
+        <h1>City opens new library</h1>
+        <p>Residents welcomed the new public library on Saturday, with more than two hundred people attending the opening ceremony in the city centre.</p>
+        <h2>Longer opening hours</h2>
+        <p>The library will stay open until late in the evening on weekdays and will offer free internet access, study rooms and a dedicated children&#39;s reading area.</p>
+        <p>Officials said the branch was built with local funding and will host weekly author talks, literacy classes and community meetings throughout the year.</p>
+      </article>
+    </main>
+    <div class="advertisement">Advertisement: buy now</div>
+    <footer class="site-footer">Copyright Daily Local — all rights reserved</footer>
+  </body></html>`;
+  const article = extractArticleFromHtml(html, { url: 'https://example.org/story' });
+  assert.ok(article, 'article should be extracted');
+  assert.equal(article.title, 'City opens new library');
+  assert.match(article.blocks[0].text, /Residents welcomed the new public library/);
+  assert.ok(article.blocks.some((block) => block.type === 'h' && /Longer opening hours/.test(block.text)));
+  const text = article.blocks.map((block) => block.text).join(' ');
+  assert.ok(!/Subscribe|Advertisement|Copyright|Trending/.test(text), 'site chrome must be removed');
+  assert.ok(article.textLength >= 180);
+});
+
+test('newspaper reader parses Jina-style markdown into clean blocks', () => {
+  const markdown = `Title: Quiet streets after the storm
+
+URL Source: https://example.org/storm
+
+Markdown Content:
+The storm passed before dawn and left the coastal road covered in branches and debris, forcing commuters to find longer routes into the city.
+
+## Repairs begin
+
+Crews started clearing the main road at first light, while engineers checked bridges and power lines for hidden damage along the coast.
+
+- Ferry service remains suspended
+- Schools open two hours late
+
+[Read more](https://example.org/more)
+`;
+  const article = parseReaderMarkdown(markdown);
+  assert.ok(article);
+  assert.equal(article.title, 'Quiet streets after the storm');
+  assert.match(article.blocks[0].text, /The storm passed before dawn/);
+  assert.ok(article.blocks.some((block) => block.type === 'h' && block.text === 'Repairs begin'));
+  assert.ok(article.blocks.some((block) => block.type === 'li' && /Ferry service/.test(block.text)));
+  assert.ok(!article.blocks.some((block) => /Read more/.test(block.text)));
 });
 
 /* ========================================================================== */
@@ -907,13 +964,27 @@ test('music module ships curated radio stations and exposes a renderer', () => {
   assert.equal(typeof renderMusic, 'function');
 });
 
-test('desktop shell supplies a YouTube HTTPS referrer and locks down article webviews', () => {
+test('desktop shell supplies a YouTube HTTPS referrer and a locked-down article reader bridge', () => {
   const main = fs.readFileSync(path.join(ROOT, 'electron', 'main.js'), 'utf8');
   assert.match(main, /onBeforeSendHeaders/);
   assert.match(main, /https:\/\/shankhalam\.github\.io\/taskio\//);
-  assert.match(main, /webviewTag: true/);
-  assert.match(main, /will-attach-webview/);
-  assert.match(main, /delete webPreferences\.preload/);
+  assert.match(main, /taskio:news:fetchArticle/);
+  assert.match(main, /DotsSplashUi\/data\/batchexecute/);
+  assert.match(main, /garturlreq/);
+  assert.match(main, /isPrivateReaderHost/);
+  assert.doesNotMatch(main, /webviewTag:\s*true/);
+  const preload = fs.readFileSync(path.join(ROOT, 'electron', 'preload.js'), 'utf8');
+  assert.match(preload, /news:\s*\{/);
+  assert.match(preload, /fetchArticle:/);
+  const css = fs.readFileSync(path.join(ROOT, 'app', 'css', 'modules.css'), 'utf8');
+  assert.match(css, /\.yt-frame[^{]*\{[^}]*width:\s*2px/);
+  assert.match(css, /\.yt-frame[^{]*\{[^}]*height:\s*2px/);
+  assert.match(css, /\.yt-frame[^{]*\{[^}]*opacity:\s*0/);
+  assert.match(css, /\.modal\.news-reader-modal\s*\{[^}]*width:\s*75vw/);
+  assert.match(css, /\.modal\.news-reader-modal\s*\{[^}]*height:\s*75vh/);
+  assert.match(css, /\.modal\.news-reader-modal \.modal-body\s*\{[^}]*flex:\s*1/);
+  assert.match(css, /\.news-reader-article\s*\{[^}]*flex:\s*1/);
+  assert.match(css, /\.news-reader-article\s*\{[^}]*overflow-y:\s*auto/);
   const html = fs.readFileSync(path.join(ROOT, 'app', 'index.html'), 'utf8');
   assert.match(html, /<meta name="referrer" content="strict-origin-when-cross-origin"/);
   assert.match(html, /frame-src 'self' https: http:/);

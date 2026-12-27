@@ -159,6 +159,7 @@ test('the Pages staging script produces the documented layout', () => {
     assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'core', 'qr.js')));
     assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'core', 'barcode.js')));
     assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'core', 'news.js')));
+    assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'core', 'reader.js')));
     assert.ok(!fs.existsSync(path.join(output, 'app', 'js', 'modules', 'planner.js')), 'removed planner module should not be published');
     assert.ok(fs.existsSync(path.join(output, 'app', 'js', 'modules', 'prints.js')));
     assert.ok(fs.existsSync(path.join(output, 'app', 'assets', 'icons', 'icon-512.png')));

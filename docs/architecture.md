@@ -95,7 +95,7 @@ A `BroadcastChannel('taskio-sync')` notifies other open tabs when a collection c
 
 Taskio boots in **Offline Mode** (`syncMode: 'offline'`). `core/sync.js` listens for local collection/settings changes only to mark a pending-change flag and tombstones; it makes no network requests until you connect a provider in Online Mode and trigger or schedule a sync. Snapshots use format `taskio-cloud-sync` v1 and are merged by stable record ID and `updatedAt`, with per-record tombstones for deletions. See [cloud-sync.md](cloud-sync.md).
 
-Newspaper uses public Google News RSS feeds with a configurable text-proxy fallback, Translation uses the browser Translator API or a user-configured LibreTranslate-compatible endpoint, and Music Player plays user-selected radio streams or the official YouTube privacy-enhanced embed. These modules only contact third-party services when opened/used or when the user presses Translate. They never upload local user records.
+Newspaper uses public Google News RSS feeds with a configurable text-proxy fallback and opens selected articles in an in-app reader modal (iframe on the web, isolated webview on desktop), Translation uses the browser Translator API or a user-configured LibreTranslate-compatible endpoint, and Music Player plays user-selected radio streams or the official YouTube privacy-enhanced embed with a Taskio Ads video mask. These modules only contact third-party services when opened/used or when the user presses Translate. They never upload local user records.
 
 ## Storage adapters
 
@@ -145,7 +145,7 @@ Auto-lock timers are reset by pointer, keyboard and mouse activity while the mod
 
 ## PWA and offline
 
-The V2 IndexedDB schema adds a `syncQueue` object store via the version 2 upgrade path; existing stores and records are preserved. `app/sw.js` pre-caches the app shell (HTML, CSS, JS, icons, manifest) under `v2.0.1`. Navigation requests use network-first with a cached fallback; static assets use cache-first. User data is never put in the service worker cache; it lives in IndexedDB/SQLite.
+The V2 IndexedDB schema adds a `syncQueue` object store via the version 2 upgrade path; existing stores and records are preserved. `app/sw.js` pre-caches the app shell (HTML, CSS, JS, icons, manifest) under the current `v2.0.1` version plus a cache revision; navigation requests use network-first with a cached fallback, static assets use cache-first, and older Taskio caches are removed on activation. User data is never put in the service worker cache; it lives in IndexedDB/SQLite.
 
 The service worker is registered only on `http:`/`https:` origins. It is skipped under Electron's `app://` scheme.
 
@@ -156,8 +156,9 @@ The service worker is registered only on `http:`/`https:` origins. It is skipped
 1. Registers a privileged `app://` scheme with standard, secure and fetch privileges.
 2. Opens `taskio.db` in Electron's user-data directory and creates the `records` table.
 3. Exposes validated IPC handlers for the database and app info.
-4. Loads `app://taskio/index.html` from the `app/` renderer root.
+4. Adds a standard HTTPS `Referer` header for YouTube embed requests so the official player works from the custom `app://` origin (avoiding error 153).
+5. Loads `app://taskio/index.html` from the `app/` renderer root.
 
-`electron/preload.js` exposes only `window.taskioDesktop.db` and `window.taskioDesktop.app.info` through `contextBridge`. `nodeIntegration` is off, `contextIsolation` and `sandbox` are on. External links open in the system browser; navigation away from the app origin is blocked.
+`electron/preload.js` exposes only `window.taskioDesktop.db` and `window.taskioDesktop.app.info` through `contextBridge`. `nodeIntegration` is off, `contextIsolation` and `sandbox` are on. External links open in the system browser; navigation away from the app origin is blocked. Newspaper articles open in a 3/4-window modal backed by an isolated in-memory webview with preload, Node.js integration and nested webviews disabled; popups open externally. Music Player keeps the official `youtube-nocookie.com` embed behind a static white Taskio Ads overlay so audio plays without showing the video.
 
 The database store names are allow-listed in the main process, and every record must have an `id` (or `key` for settings). This keeps the bridge narrow.

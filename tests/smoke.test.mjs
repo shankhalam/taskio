@@ -122,6 +122,21 @@ test('the full Taskio app boots and every module renders without errors', { time
     assert.equal(store.setting('newsCountry'), 'IN', 'India should be the initial news edition');
     assert.equal(store.setting('newsLanguage'), 'en');
 
+    window.localStorage.setItem('taskio:news-cache:IN:en', JSON.stringify({
+      fetchedAt: '2026-12-26T10:00:00.000Z',
+      usedProxy: false,
+      items: [{
+        id: 'https://example.com/story|Reader modal test story',
+        title: 'Reader modal test story',
+        summary: 'A cached headline used to test the article reader.',
+        image: '',
+        link: 'https://example.com/story',
+        source: 'Example News',
+        publishedAt: '2026-12-26T09:00:00.000Z',
+        topic: 'top',
+      }],
+    }));
+
     const routes = [
       'dashboard', 'actions', 'todos', 'kanban', 'notes', 'bookmarks',
       'calendar', 'newspaper', 'music', 'qr', 'expenses',
@@ -136,6 +151,33 @@ test('the full Taskio app boots and every module renders without errors', { time
       assert.ok(text.length > 20, `${route} should render visible content`);
       assert.equal(errors.length, before, `${route} should not raise runtime errors: ${errors.slice(before).join(' | ')}`);
     }
+
+    // Newspaper: clicking an article opens the 3/4-screen in-app reader with a close button.
+    window.location.hash = '#/newspaper';
+    await sleep(650);
+    const storyLink = document.querySelector('[data-news-open]');
+    assert.ok(storyLink, 'cached headline should render an article link');
+    storyLink.click();
+    await sleep(150);
+    const readerModal = document.querySelector('.modal.news-reader-modal');
+    assert.ok(readerModal, 'article should open in the reader modal');
+    assert.ok(readerModal.querySelector('.modal-close'), 'reader modal should have a close button');
+    const readerFrame = readerModal.querySelector('.news-reader-frame');
+    assert.ok(readerFrame, 'reader modal should embed the article frame');
+    assert.equal(readerFrame.tagName, 'IFRAME', 'web builds use an iframe for articles');
+    readerModal.querySelector('[data-news-reader-close]')?.click();
+    await sleep(100);
+    assert.equal(document.querySelector('.modal.news-reader-modal'), null, 'reader close button should dismiss the modal');
+
+    // Music: the YouTube stage includes the white Taskio Ads mask for the video.
+    window.location.hash = '#/music';
+    await sleep(650);
+    document.querySelector('[data-music-tab="youtube"]')?.click();
+    await sleep(100);
+    const adMask = document.querySelector('#yt-ad-mask');
+    assert.ok(adMask, 'YouTube stage should include the Taskio Ads mask');
+    assert.match(adMask.textContent, /Taskio Ads/);
+    assert.equal(adMask.hidden, true, 'ad mask is hidden until a video is loaded');
 
     for (const section of ['appearance', 'profile', 'formats', 'news', 'notifications', 'security', 'backup', 'sync', 'data', 'shortcuts', 'about']) {
       const before = errors.length;

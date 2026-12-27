@@ -72,7 +72,7 @@ Copying a password offers a configurable clear timer (`clipboardClear`, default 
 
 ## Web hardening
 
-- A Content-Security-Policy meta tag restricts scripts and styles to the app origin, blocks plugins/objects, restricts `base-uri` and `form-action`, and allows remote images/connections only for bookmark metadata and favicons.
+- A Content-Security-Policy meta tag restricts scripts and styles to the app origin, blocks plugins/objects, restricts `base-uri` and `form-action`, allows remote images/connections for bookmark metadata and favicons, and permits `http(s)` frames for the in-app newspaper reader and YouTube embed. The page also sets `Referrer-Policy: strict-origin-when-cross-origin`.
 - All interpolated user text is escaped with `escapeHtml`.
 - Rich-text note HTML is sanitised through an allow-list before storage and before insertion into the DOM.
 - The app requires a secure context (`https:` or `localhost`) for Web Crypto.
@@ -89,6 +89,8 @@ Copying a password offers a configurable clear timer (`clipboardClear`, default 
 - Store names are allow-listed in the main process; records without an identifier are rejected.
 - Navigation away from the app origin is blocked. External links open in the system browser.
 - DevTools are only enabled when `TASKIO_DEVTOOLS=1` is set.
+- Newspaper article previews use a dedicated in-memory webview partition limited to `http(s)` URLs. The attach handler strips preload scripts and forces `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, `webSecurity: true` and disables nested webviews; non-`http(s)` navigations and redirects are blocked and guest popups open in the system browser.
+- YouTube embed requests receive a standard HTTPS `Referer` header from the main process, which avoids error 153 without disabling web security or changing the `app://` renderer origin.
 
 ## Threat boundaries
 
@@ -126,5 +128,5 @@ Copying a password offers a configurable clear timer (`clipboardClear`, default 
 - OAuth uses Authorization Code + PKCE. Access/refresh tokens and Google client secrets are stored only in device `localStorage` (`taskio:sync-token:*`, `taskio:sync-secret:*`); they are not written to IndexedDB/SQLite, backups or sync snapshots.
 - Cloud snapshots (`taskio-cloud-sync` v1) contain the synced collections and portable settings. Vault and FileBox records remain encrypted with the user's master-password-derived keys; Taskio never uploads master passwords or derived keys. Files/records are uploaded to the user's chosen Google Drive, OneDrive or Dropbox app folder only when sync is enabled.
 - Disconnecting removes the stored token/secret and sets Offline Mode without deleting local records.
-- News, radio and YouTube connect only from the Newspaper/Music modules; translation sends text only after an explicit Translate action. The YouTube embed uses `youtube-nocookie.com` and no copyrighted audio is downloaded or stored.
+- News, radio and YouTube connect only from the Newspaper/Music modules; translation sends text only after an explicit Translate action. The YouTube embed uses `youtube-nocookie.com`, its video area is masked by a white Taskio Ads overlay while audio plays, and no copyrighted audio is downloaded or stored.
 - HTML from feeds or translation is escaped; Notes content remains subject to `sanitizeHtml` with an expanded but still restricted safe-style allow-list (colour, background, alignment, weight, style, decoration, margins/padding, line-height; no URLs or expressions).

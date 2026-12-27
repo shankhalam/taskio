@@ -8,7 +8,7 @@
    bridge exposed by preload.js.
    ========================================================================== */
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell, session } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -61,6 +61,39 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
 };
+
+/* -------------------------------------------------------------------------- */
+/* YouTube embed referrer                                                      */
+/* -------------------------------------------------------------------------- */
+
+// YouTube's embedded player rejects custom-scheme pages (for example app://)
+// with error 153 when no HTTP Referer header is present. Supply a stable HTTPS
+// referrer for YouTube requests so playback works in the desktop app too.
+const YOUTUBE_REFERER = 'https://shankhalam.github.io/taskio/';
+const YOUTUBE_URLS = [
+  'https://youtube.com/*',
+  'https://*.youtube.com/*',
+  'https://youtube-nocookie.com/*',
+  'https://*.youtube-nocookie.com/*',
+  'https://*.ytimg.com/*',
+  'https://*.googlevideo.com/*',
+];
+
+function installYouTubeReferer() {
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: YOUTUBE_URLS },
+    (details, callback) => {
+      const headers = details.requestHeaders;
+      const existingKey = Object.keys(headers).find((name) => name.toLowerCase() === 'referer');
+      const current = existingKey ? headers[existingKey] : '';
+      if (!current || !/^https?:\/\//i.test(current)) {
+        if (existingKey && existingKey !== 'Referer') delete headers[existingKey];
+        headers.Referer = YOUTUBE_REFERER;
+      }
+      callback({ requestHeaders: headers });
+    },
+  );
+}
 
 function registerAppProtocol() {
   protocol.handle(SCHEME, async (request) => {
@@ -221,7 +254,37 @@ function createWindow() {
       webSecurity: true,
       allowRunningInsecureContent: false,
       spellcheck: true,
+      webviewTag: true,
     },
+  });
+
+  // Article reader webviews: lock them down to remote http(s) pages with no
+  // preload, no Node.js and no nested webviews. Popups open in the browser.
+  mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    if (!/^https?:\/\//i.test(params.src || '')) {
+      event.preventDefault();
+      return;
+    }
+    delete webPreferences.preload;
+    delete webPreferences.preloadURL;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    webPreferences.allowRunningInsecureContent = false;
+    webPreferences.webviewTag = false;
+  });
+  mainWindow.webContents.on('did-attach-webview', (_event, contents) => {
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/i.test(url)) shell.openExternal(url);
+      return { action: 'deny' };
+    });
+    contents.on('will-navigate', (event, url) => {
+      if (!/^https?:/i.test(url)) event.preventDefault();
+    });
+    contents.on('will-redirect', (event, url) => {
+      if (!/^https?:/i.test(url)) event.preventDefault();
+    });
   });
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
@@ -360,6 +423,7 @@ if (!gotLock) {
     }
 
     registerAppProtocol();
+    installYouTubeReferer();
     registerDatabaseHandlers();
     buildMenu();
     createWindow();

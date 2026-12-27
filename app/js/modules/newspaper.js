@@ -5,14 +5,15 @@
    • Country is chosen in Settings; language is chosen in this section.
    • Grid, cards and list layouts, five topic filters and manual refresh.
    • Headlines are cached locally so the last edition is readable offline.
-   • Links open the original source article; nothing is rewritten or stored
-     beyond the local headline cache.
+   • Links open in an in-app reader panel (three-quarters of the window) with
+     a close button; nothing is rewritten or stored beyond the local headline
+     cache.
    ========================================================================== */
 
 import { store } from '../core/store.js';
 import { icon } from '../core/icons.js';
 import { escapeHtml, fmtDateTime, fmtRelative } from '../core/utils.js';
-import { toast, toastError } from '../core/ui.js';
+import { toast, toastError, openModal } from '../core/ui.js';
 import {
   NEWS_TOPICS, getNewsCountry, getNewsLanguage, fetchNews,
   saveNewsCache, loadNewsCache, canonicalUrl, dedupeNews, sortNews,
@@ -135,7 +136,7 @@ export async function renderNewspaper(view) {
   const articleLink = (item) => {
     const link = canonicalUrl(item.link);
     if (!link) return '';
-    return `<a class="news-open" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">Read article ${icon('external-link', 12)}</a>`;
+    return `<a class="news-open" href="${escapeHtml(link)}" data-news-open="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">Read article ${icon('external-link', 12)}</a>`;
   };
 
   const articleMarkup = (item) => {
@@ -146,8 +147,8 @@ export async function renderNewspaper(view) {
     const title = escapeHtml(item.title || 'Untitled story');
     const summary = escapeHtml(item.summary || '');
     if (state.layout === 'list') {
-      return `<article class="news-item news-row" data-news-item>
-        <a class="news-thumb news-row-thumb" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">
+      return `<article class="news-item news-row" data-news-item data-news-open="${escapeHtml(link)}">
+        <a class="news-thumb news-row-thumb" href="${escapeHtml(link)}" data-news-open="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">
           <span class="news-thumb-fallback">${icon('newspaper', 22)}</span>
           ${/^https?:\/\//i.test(item.image || '') ? `<img src="${escapeHtml(item.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />` : ''}
         </a>
@@ -157,15 +158,15 @@ export async function renderNewspaper(view) {
             ${item.publishedAt ? `<span class="news-dot">·</span>${dateMarkup(item)}` : ''}
             <span class="badge badge-neutral news-topic-badge">${escapeHtml(topic)}</span>
           </div>
-          <h3 class="news-title"><a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${title}</a></h3>
+          <h3 class="news-title"><a href="${escapeHtml(link)}" data-news-open="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${title}</a></h3>
           ${summary ? `<p class="news-summary">${summary}</p>` : ''}
           <div class="news-foot">${articleLink(item)}</div>
         </div>
       </article>`;
     }
     const rich = state.layout === 'cards';
-    return `<article class="news-item news-card ${rich ? 'news-card-rich' : ''}" data-news-item>
-      <a class="news-thumb news-card-thumb" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">
+    return `<article class="news-item news-card ${rich ? 'news-card-rich' : ''}" data-news-item data-news-open="${escapeHtml(link)}">
+      <a class="news-thumb news-card-thumb" href="${escapeHtml(link)}" data-news-open="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">
         <span class="news-thumb-fallback">${icon('newspaper', rich ? 34 : 26)}</span>
         ${/^https?:\/\//i.test(item.image || '') ? `<img src="${escapeHtml(item.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />` : ''}
       </a>
@@ -174,7 +175,7 @@ export async function renderNewspaper(view) {
           <span class="news-source">${source}</span>
           ${item.publishedAt ? `<span class="news-dot">·</span>${dateMarkup(item)}` : ''}
         </div>
-        <h3 class="news-title"><a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${title}</a></h3>
+        <h3 class="news-title"><a href="${escapeHtml(link)}" data-news-open="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${title}</a></h3>
         ${summary ? `<p class="news-summary">${summary}</p>` : ''}
         <div class="news-foot">
           <span class="badge badge-neutral news-topic-badge">${escapeHtml(topic)}</span>
@@ -347,9 +348,117 @@ export async function renderNewspaper(view) {
     }, 5 * 60 * 1000);
   };
 
+  /* ------------------------------ reader modal ----------------------------- */
+
+  let readerHandle = null;
+
+  const closeReader = () => {
+    const handle = readerHandle;
+    readerHandle = null;
+    if (handle) handle.close();
+  };
+
+  const openArticleReader = (item) => {
+    const link = canonicalUrl(item?.link);
+    if (!link) return;
+    closeReader();
+
+    const isDesktop = Boolean(window.taskioDesktop?.isDesktop);
+    const body = document.createElement('div');
+    body.className = 'news-reader-body';
+
+    const frameWrap = document.createElement('div');
+    frameWrap.className = 'news-reader-frame-wrap';
+
+    let frame;
+    if (isDesktop) {
+      frame = document.createElement('webview');
+      frame.className = 'news-reader-frame';
+      frame.setAttribute('partition', 'taskio-news');
+      frame.setAttribute('allowpopups', '');
+      frame.setAttribute('webpreferences', 'contextIsolation=yes,sandbox=yes,nodeIntegration=no');
+      frame.setAttribute('src', link);
+      frame.setAttribute('title', item.title || 'Article');
+    } else {
+      frame = document.createElement('iframe');
+      frame.className = 'news-reader-frame';
+      frame.setAttribute('src', link);
+      frame.setAttribute('title', item.title || 'Article');
+      frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+      frame.setAttribute('allowfullscreen', '');
+      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox');
+    }
+
+    const loading = document.createElement('div');
+    loading.className = 'news-reader-loading';
+    loading.setAttribute('role', 'status');
+    loading.innerHTML = `<span class="spinner" style="width:16px;height:16px;border-width:2px"></span><span>Loading article…</span>`;
+    let loadTimer = null;
+    const showFallback = () => {
+      clearTimeout(loadTimer);
+      loading.innerHTML = `<span class="news-reader-fallback-text">This article could not be shown inside the reader. Some publishers block embedded viewing. You can still <a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">open the original article</a>.</span>`;
+      loading.classList.add('is-fallback');
+      loading.hidden = false;
+    };
+    const markLoaded = () => {
+      clearTimeout(loadTimer);
+      loading.hidden = true;
+    };
+    loadTimer = setTimeout(showFallback, 15000);
+    frame.addEventListener('load', markLoaded);
+    frame.addEventListener('did-finish-load', markLoaded);
+    frame.addEventListener('did-fail-load', (event) => {
+      if (event.errorCode === -3) return;
+      showFallback();
+    });
+
+    frameWrap.append(frame, loading);
+    body.append(frameWrap);
+
+    let handle = null;
+    handle = openModal({
+      title: item.title || 'Article',
+      subtitle: [item.source || 'News', item.publishedAt ? fmtDateTime(item.publishedAt) : ''].filter(Boolean).join(' · '),
+      className: 'news-reader-modal',
+      body,
+      footer: `
+        <span class="news-reader-source">${icon('newspaper', 14)} ${escapeHtml(item.source || 'News')}</span>
+        <a class="btn btn-sm" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" title="Open the original article in your browser">${icon('external-link', 14)} Open original</a>
+        <button class="btn btn-primary btn-sm" data-news-reader-close>Close</button>`,
+      onMount: ({ footer }) => {
+        footer?.querySelector('[data-news-reader-close]')?.addEventListener('click', () => handle?.close());
+      },
+      onClose: () => {
+        clearTimeout(loadTimer);
+        try { frame.removeAttribute('src'); } catch { /* ignore */ }
+        frame.remove();
+        if (readerHandle === handle) readerHandle = null;
+      },
+    });
+    readerHandle = handle;
+  };
+
   /* -------------------------------- events -------------------------------- */
 
   const onClick = async (event) => {
+    const articleTrigger = event.target.closest?.('[data-news-open]');
+    if (articleTrigger) {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || (typeof event.button === 'number' && event.button !== 0)) return;
+      const selection = window.getSelection?.();
+      if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+      event.preventDefault();
+      const link = canonicalUrl(articleTrigger.dataset.newsOpen || articleTrigger.getAttribute('href') || '');
+      if (!link) return;
+      const card = articleTrigger.closest('[data-news-item]');
+      const item = state.items.find((entry) => canonicalUrl(entry.link) === link) || {
+        link,
+        title: card?.querySelector('.news-title')?.textContent?.trim() || 'Article',
+        source: card?.querySelector('.news-source')?.textContent?.trim() || '',
+        publishedAt: '',
+      };
+      openArticleReader(item);
+      return;
+    }
     if (event.target.closest('[data-news-refresh], [data-news-retry]')) {
       loadNews({ manual: true });
       return;
@@ -455,6 +564,7 @@ export async function renderNewspaper(view) {
 
   return () => {
     state.requestSeq += 1;
+    closeReader();
     clearInterval(searchInterval);
     unsubscribe();
     root.removeEventListener('click', onClick);

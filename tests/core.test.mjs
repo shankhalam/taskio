@@ -906,3 +906,15 @@ test('music module ships curated radio stations and exposes a renderer', () => {
   }
   assert.equal(typeof renderMusic, 'function');
 });
+
+test('desktop shell supplies a YouTube HTTPS referrer and locks down article webviews', () => {
+  const main = fs.readFileSync(path.join(ROOT, 'electron', 'main.js'), 'utf8');
+  assert.match(main, /onBeforeSendHeaders/);
+  assert.match(main, /https:\/\/shankhalam\.github\.io\/taskio\//);
+  assert.match(main, /webviewTag: true/);
+  assert.match(main, /will-attach-webview/);
+  assert.match(main, /delete webPreferences\.preload/);
+  const html = fs.readFileSync(path.join(ROOT, 'app', 'index.html'), 'utf8');
+  assert.match(html, /<meta name="referrer" content="strict-origin-when-cross-origin"/);
+  assert.match(html, /frame-src 'self' https: http:/);
+});

@@ -5,7 +5,8 @@
    • Radio plays directly from public stream URLs (curated stations, search
      via the community Radio Browser directory, or your own stream URL).
    • YouTube uses the official embedded player. YouTube's official API does
-     not allow audio-only/background playback, so the video stays visible and
+     not allow audio-only/background playback, so the video element remains
+     mounted but is masked by a white Taskio Ads panel while audio plays.
      Taskio never extracts, downloads or stores copyrighted audio.
    • Audio is streamed only. Nothing is recorded or saved to disk.
    ========================================================================== */
@@ -212,6 +213,11 @@ export async function renderMusic(view) {
           <div class="yt-stage" id="yt-stage">
             <div class="yt-placeholder" id="yt-placeholder">${icon('play', 42)}<strong>Paste a YouTube link to begin</strong><span>Playback stays inside the official embedded player.</span></div>
             <div id="yt-frame-host"></div>
+            <div class="yt-ad-mask" id="yt-ad-mask" hidden aria-hidden="true">
+              <span class="yt-ad-kicker">Audio mode</span>
+              <strong>Taskio Ads</strong>
+              <span class="yt-ad-note">Video hidden</span>
+            </div>
           </div>
           <div class="music-now">
             <div class="music-eyebrow">YouTube · official embed</div>
@@ -235,7 +241,7 @@ export async function renderMusic(view) {
             <input type="range" id="yt-volume" min="0" max="1" step="0.01" value="${state.ytVolume}" aria-label="YouTube volume" />
             <span class="tiny subtle" id="yt-volume-label">${Math.round(state.ytVolume * 100)}%</span>
           </div>
-          <p class="hint music-note">${icon('info', 13)} YouTube’s official player does not offer audio-only or hidden background playback, so the video remains visible. Taskio does not extract, download or store YouTube audio.</p>
+          <p class="hint music-note">${icon('info', 13)} Audio plays through YouTube’s official embedded player while the video is covered by a white Taskio Ads panel. Taskio does not extract, download or store YouTube audio.</p>
         </div>
       </section>
     </div>`;
@@ -246,6 +252,7 @@ export async function renderMusic(view) {
   const ytListEl = $id('yt-list');
   const ytFrameHost = $id('yt-frame-host');
   const ytPlaceholder = $id('yt-placeholder');
+  const ytAdMask = $id('yt-ad-mask');
 
   /* -------------------------------- Radio DOM ------------------------------ */
 
@@ -538,6 +545,7 @@ export async function renderMusic(view) {
       ytIframe.remove();
       ytIframe = null;
     }
+    if (ytAdMask) ytAdMask.hidden = true;
     state.ytLoadedId = '';
     state.ytPlaying = false;
   }
@@ -597,6 +605,7 @@ export async function renderMusic(view) {
     });
     ytFrameHost.append(iframe);
     ytIframe = iframe;
+    if (ytAdMask) ytAdMask.hidden = false;
     state.ytLoadedId = item.id;
     const fallback = $id('yt-fallback');
     if (fallback) fallback.href = `https://www.youtube.com/watch?v=${encodeURIComponent(item.id)}`;
@@ -693,7 +702,10 @@ export async function renderMusic(view) {
       }
     }
     if (typeof info.errorCode === 'string' || typeof info.errorCode === 'number') {
-      state.ytError = 'This video could not be played in the embedded player. It may be private, age-restricted or not embeddable.';
+      const code = String(info.errorCode);
+      state.ytError = code === '153'
+        ? 'YouTube could not verify the embedded player in this app (error 153). Check your connection and try again.'
+        : 'This video could not be played in the embedded player. It may be private, age-restricted or not embeddable.';
       state.ytStatus = 'error';
       state.ytPlaying = false;
     }
@@ -947,7 +959,7 @@ export async function renderMusic(view) {
       saveYtPlaylist(state.ytPlaylist);
       if (state.ytLoadedId === removed.id) {
         destroyYtIframe();
-        ytPlaceholder.hidden = false;
+        if (ytPlaceholder) ytPlaceholder.hidden = false;
         state.ytTitle = '';
         state.ytAuthor = '';
         state.ytStatus = 'idle';

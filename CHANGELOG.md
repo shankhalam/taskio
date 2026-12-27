@@ -25,6 +25,8 @@ All notable changes to Taskio. Versions follow [Semantic Versioning](https://sem
 
 ### Fixed
 
+- **Newspaper article reader**: clicking an article card, headline, thumbnail or “Read article” now opens an in-app reader panel sized to three-quarters of the window with a close button, title/source header and an “Open original” fallback. The desktop app embeds pages in an isolated, preload-free webview; the web app uses a sandboxed iframe.
+- **YouTube playback**: desktop builds now send a standard HTTPS `Referer` header for YouTube embed requests, resolving error 153 from the custom `app://` origin. The embedded video area is covered by a white **Taskio Ads** panel while audio plays, and the iframe uses `Referrer-Policy: strict-origin-when-cross-origin`.
 - **Dashboard Notes card overflow**: long note titles, relative timestamps and narrow/responsive widths now truncate and wrap inside the widget without overlapping adjacent content.
 - Removed a duplicate/overlapping saved-documents render line in Utility Prints (if present in V1 builds) and cleaned unused imports in cloud sync.
 - **Newspaper reliability**: replaced the default dead CORS relay with a JSON/CORS relay (RSS2JSON) and added support for JSON feed payloads, clearer relay error messages, legacy-proxy migration and public relay fallbacks; fixed summary parsing for plain-text JSON Feed entries.

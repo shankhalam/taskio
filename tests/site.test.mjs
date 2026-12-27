@@ -62,6 +62,11 @@ test('the download site reflects the V2.0.1 release and feature set', () => {
     document.querySelector('meta[property="og:description"]')?.content.includes('15 modules'),
     'social description should mention 15 modules'
   );
+  const stats = [...document.querySelectorAll('.stat')].map((node) => `${node.querySelector('b')?.textContent || ''} ${node.querySelector('span')?.textContent || ''}`.trim());
+  assert.ok(stats.includes('15 Modules'), 'stat band should report 15 modules');
+  for (const stale of ['16 Modules', '16 modules', '41 Print templates']) {
+    assert.ok(!document.body.textContent.includes(stale), `stale site copy remains: ${stale}`);
+  }
   assert.ok(document.querySelector('meta[name="description"]')?.content.includes('optional cloud sync'));
   assert.ok(html.includes('Taskio-2.0.1-arm64.dmg'), 'checksum example should use the current version');
   assert.ok(html.includes('Taskio-2.0.1-Setup-x64.exe'), 'Windows checksum example should use the current version');

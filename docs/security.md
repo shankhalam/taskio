@@ -85,9 +85,10 @@ Copying a password offers a configurable clear timer (`clipboardClear`, default 
 - `sandbox: true`
 - `webSecurity: true`
 - The renderer is served from a privileged `app://taskio/` scheme, not `file://`.
-- The preload bridge exposes only validated database methods, app info and narrow article-reader fetch methods.
+- The preload bridge exposes only validated database methods, app info, narrow article-reader fetch methods and a request to start the OAuth sign-in window.
 - Store names are allow-listed in the main process; records without an identifier are rejected.
 - Navigation away from the app origin is blocked. External links open in the system browser.
+- Cloud provider sign-in on desktop opens a dedicated BrowserWindow with no preload, `nodeIntegration: false`, `sandbox: true`, `contextIsolation: true` and `webviewTag: false`. The first URL is restricted to the three provider authorization hosts; subsequent navigation is HTTPS-only; popups inherit the same hardened settings; and the configured redirect URI is intercepted before any network request. The IPC handler only accepts requests from the main window. The sign-in window times out after 10 minutes.
 - DevTools are only enabled when `TASKIO_DEVTOOLS=1` is set.
 - Renderer webviews are disabled. Newspaper articles are extracted rather than embedded: the main-process reader bridge accepts only public `http(s)` URLs (rejecting credentials, `localhost`, `.local` and loopback/private IPv4/IPv6 literals), validates each redirect hop, caps response size and returns HTML to the renderer for DOMParser text extraction. Article HTML is never inserted as markup; only escaped heading/text blocks are rendered.
 - YouTube embed requests receive a standard HTTPS `Referer` header from the main process, which avoids error 153 without disabling web security or changing the `app://` renderer origin.

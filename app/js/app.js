@@ -195,7 +195,9 @@ async function boot() {
       toast(`${label} connected. Creating your Taskio folder and syncing your data…`, { type: 'success', duration: 4500 });
       syncNow()
         .then(() => toast(`Synced with ${label}. Your online Taskio folder is now the primary copy.`, { type: 'success', duration: 3500 }))
-        .catch(() => {});
+        .catch((error) => {
+          toast(`Could not finish the first ${label} sync: ${error?.message || String(error)}`, { type: 'error', duration: 7000 });
+        });
     } else if (oauthResult) {
       const storedError = consumeOAuthError();
       toast(oauthResult.message || storedError || 'Cloud sign-in was not completed.', { type: 'error', duration: 7000 });

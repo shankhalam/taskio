@@ -139,6 +139,26 @@ function permissionLabel() {
 /* Provider sign-in setup                                                      */
 /* -------------------------------------------------------------------------- */
 
+function handleOAuthOutcome(result, providerId) {
+  if (result?.connected) {
+    const label = SYNC_PROVIDERS[result.providerId || providerId]?.label || 'Cloud provider';
+    toast(`${label} connected. Creating your Taskio folder and syncing your data…`, { type: 'success', duration: 4500 });
+    syncNow()
+      .then(() => toast(`Synced with ${label}. Your online Taskio folder is now the primary copy.`, { type: 'success', duration: 3500 }))
+      .catch((error) => { toastError(error, 'Sync failed. Local data is unchanged.'); });
+    return true;
+  }
+  if (result?.canceled) {
+    toast('Sign-in was cancelled.', { type: 'info', duration: 2500 });
+    return false;
+  }
+  if (result && result.ok === false) {
+    toast(result.message || 'Sign-in was not completed.', { type: 'error', duration: 7000 });
+    return false;
+  }
+  return false;
+}
+
 function openProviderSetup(providerId, afterSave = null) {
   const provider = SYNC_PROVIDERS[providerId];
   if (!provider) return;
@@ -154,7 +174,7 @@ function openProviderSetup(providerId, afterSave = null) {
       ${provider.secretOptional
         ? `<div class="field"><label for="sync-setup-secret">Client secret *</label><input class="input" id="sync-setup-secret" type="password" value="${escapeHtml(config.clientSecret || '')}" placeholder="Required for Google web clients; stored on this device only" autocomplete="off" /></div>`
         : `<div class="field"><label for="sync-setup-secret">Client secret</label><input class="input" id="sync-setup-secret" value="Not required for ${escapeHtml(provider.label)} (PKCE)" disabled /></div>`}
-      <div class="field"><label for="sync-setup-redirect">Redirect URI</label><input class="input" id="sync-setup-redirect" value="${escapeHtml(config.redirectUri || defaultRedirectUri())}" autocomplete="off" /><span class="hint">${escapeHtml(provider.redirectHint)}</span></div>
+      <div class="field"><label for="sync-setup-redirect">Redirect URI</label><input class="input" id="sync-setup-redirect" value="${escapeHtml(config.redirectUri || defaultRedirectUri())}" autocomplete="off" /><span class="hint">${escapeHtml(`${provider.redirectHint}${window.taskioDesktop?.oauth?.start ? ' Desktop completes sign-in in a dedicated Taskio window when the provider redirects to this exact URI.' : ''}`)}</span></div>
       <div class="sync-setup" style="margin-top:0">
         <span class="tiny subtle" style="line-height:1.65">Taskio automatically creates a dedicated <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder in ${escapeHtml(provider.dataFolder)} for your sync database. When Online Mode is on, that online folder is the primary copy and the local database is used whenever you are offline.</span>
       </div>
@@ -195,7 +215,8 @@ function openProviderSetup(providerId, afterSave = null) {
       handle.close();
       afterSave?.();
       toast(`Redirecting to ${provider.label} to sign in…`, { type: 'info', duration: 2500 });
-      await beginOAuth(providerId, { clientId, clientSecret, redirectUri });
+      const result = await beginOAuth(providerId, { clientId, clientSecret, redirectUri });
+      handleOAuthOutcome(result, providerId);
     } catch (error) {
       button.disabled = false;
       fail(error?.message || 'Could not start the sign-in flow.');
@@ -810,11 +831,12 @@ export async function renderSettings(view, ctx) {
         }
         try {
           toast(`Redirecting to ${provider.label} to sign in…`, { type: 'info', duration: 2500 });
-          await beginOAuth(providerId, {
+          const result = await beginOAuth(providerId, {
             clientId: config.clientId,
             clientSecret: config.clientSecret || '',
             redirectUri: config.redirectUri || defaultRedirectUri(),
           });
+          handleOAuthOutcome(result, providerId);
         } catch (error) {
           if (/secret/i.test(error?.message || '')) openProviderSetup(providerId, rerender);
           else toastError(error, 'Could not start the sign-in flow.');

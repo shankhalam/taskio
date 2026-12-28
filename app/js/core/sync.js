@@ -25,6 +25,9 @@ export const SYNC_FORMAT = 'taskio-cloud-sync';
 export const SYNC_VERSION = 1;
 export const SYNC_FILE_NAME = 'taskio-sync.json';
 export const SYNC_FOLDER_NAME = 'Taskio';
+// The desktop build intercepts this redirect inside its own sign-in window.
+// Using a stable HTTPS URI keeps it compatible with all three OAuth consoles.
+export const DESKTOP_REDIRECT_URI = 'https://shankhalam.github.io/taskio/app/';
 
 export const SYNC_COLLECTIONS = [
   'actions', 'expenses', 'accounts', 'budgets', 'todos', 'lists', 'boards',
@@ -64,7 +67,7 @@ export const SYNC_PROVIDERS = {
     scope: 'offline_access Files.ReadWrite.AppFolder',
     redirectHint: 'Authorised redirect URI: this app’s URL. Register it as a Single-page application (SPA) platform.',
     consoleUrl: 'https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade',
-    dataFolder: 'Taskio (OneDrive app folder)',
+    dataFolder: 'Taskio/ inside the OneDrive app folder',
     pkce: true,
     requiresSecret: false,
     secretOptional: false,
@@ -77,13 +80,13 @@ export const SYNC_PROVIDERS = {
     authUrl: 'https://www.dropbox.com/oauth2/authorize',
     tokenUrl: 'https://api.dropboxapi.com/oauth2/token',
     scope: 'files.content.read files.content.write',
-    redirectHint: 'Authorised redirect URI: this app’s URL. Use App folder access, not Full Dropbox.',
+    redirectHint: 'Authorised redirect URI: paste the exact value above into the Dropbox app’s OAuth 2 redirect URIs. Use App folder access, not Full Dropbox.',
     consoleUrl: 'https://www.dropbox.com/developers/apps',
-    dataFolder: 'Taskio (Dropbox app folder)',
+    dataFolder: 'Taskio/ inside the Dropbox app folder (Apps → your app → Taskio/taskio-sync.json)',
     pkce: true,
     requiresSecret: false,
     secretOptional: false,
-    setupHint: 'Create a Dropbox app with App folder access, add this app’s URL as a redirect URI, and copy the App key. PKCE means no app secret is required.',
+    setupHint: 'Create a Dropbox app with App folder access and copy the App key. In the app’s Settings → OAuth 2 section, add the exact redirect URI below and turn on Allow public clients (this also enables PKCE). Under Permissions, make sure files.content.read and files.content.write are enabled. No app secret is required.',
   },
 };
 
@@ -202,12 +205,17 @@ export function getProviderConfig(providerId) {
 
 export function defaultRedirectUri() {
   try {
-    const url = new URL(location.href);
+    const win = typeof window !== 'undefined' ? window : null;
+    const loc = win?.location || (typeof location !== 'undefined' ? location : null);
+    const desktop = Boolean(win?.taskioDesktop?.isDesktop) || loc?.protocol === 'app:';
+    if (desktop) return DESKTOP_REDIRECT_URI;
+    if (!loc?.href) return '';
+    const url = new URL(loc.href);
     url.hash = '';
     url.search = '';
     return url.toString();
   } catch {
-    return '';
+    return DESKTOP_REDIRECT_URI;
   }
 }
 
@@ -239,9 +247,25 @@ export function buildAuthUrl(providerId, { clientId, redirectUri, codeChallenge,
   return `${provider.authUrl}?${params.toString()}`;
 }
 
+/* Session storage is unavailable in a few test environments; keep the OAuth
+   flow helpers tolerant while still using sessionStorage in the app. */
+function readPendingFlow() {
+  try {
+    const storage = typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+    return storage ? JSON.parse(storage.getItem(PENDING_FLOW_KEY) || 'null') : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingFlow() {
+  try { if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(PENDING_FLOW_KEY); } catch { /* ignore */ }
+}
+
 /**
  * Start Authorization Code + PKCE. Saves the client configuration in local
- * settings and redirects the browser to the provider.
+ * settings. Desktop builds sign in inside a dedicated Electron window and
+ * finish immediately; the web app redirects this tab to the provider.
  */
 export async function beginOAuth(providerId, config) {
   const provider = SYNC_PROVIDERS[providerId];
@@ -265,9 +289,34 @@ export async function beginOAuth(providerId, config) {
   });
   const authUrl = buildAuthUrl(providerId, { clientId, redirectUri, codeChallenge: challenge, state });
   const flow = { providerId, clientId, redirectUri, verifier, state, startedAt: Date.now() };
-  try { sessionStorage.setItem(PENDING_FLOW_KEY, JSON.stringify(flow)); } catch { /* ignore */ }
+  try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(PENDING_FLOW_KEY, JSON.stringify(flow)); } catch { /* ignore */ }
+  const desktopOAuth = typeof window !== 'undefined' ? window.taskioDesktop?.oauth : null;
+  if (desktopOAuth?.start) {
+    let callback = null;
+    try {
+      callback = await desktopOAuth.start({ authUrl, redirectUri });
+    } catch (error) {
+      clearPendingFlow();
+      return { ok: false, providerId, message: error?.message || 'Could not open the sign-in window.' };
+    }
+    if (!callback || callback.canceled) {
+      clearPendingFlow();
+      return { ok: false, canceled: true, providerId, message: callback?.message || '' };
+    }
+    if (callback.ok === false) {
+      clearPendingFlow();
+      return { ok: false, providerId, message: callback.message || 'Could not complete sign-in.' };
+    }
+    const completed = await completeOAuthCallback(callback);
+    if (!completed?.ok) {
+      // The desktop flow shows the returned error immediately, so do not leave
+      // a stale error behind for the next app boot.
+      try { if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(OAUTH_ERROR_KEY); } catch { /* ignore */ }
+    }
+    return completed;
+  }
   location.assign(authUrl);
-  return authUrl;
+  return { ok: true, redirecting: true, providerId };
 }
 
 async function tokenRequest(providerId, form) {
@@ -299,37 +348,28 @@ function tokenPayloadToStore(payload) {
 }
 
 /**
- * Handle the OAuth redirect query string if present. Returns a result object
- * or null when there is nothing to process. Safe to call at every boot.
+ * Finish Authorization Code + PKCE using callback parameters obtained either
+ * from the web redirect URL or from the desktop sign-in window.
  */
-export async function completeOAuthFromUrl() {
-  let search;
-  try { search = new URLSearchParams(location.search); } catch { return null; }
-  const code = search.get('code');
-  const state = search.get('state');
-  const oauthError = search.get('error');
-  if (!code && !state && !oauthError) return null;
-
-  let flow = null;
-  try { flow = JSON.parse(sessionStorage.getItem(PENDING_FLOW_KEY) || 'null'); } catch { flow = null; }
-  // Clean the callback parameters from the address bar immediately.
-  try {
-    const url = new URL(location.href);
-    for (const key of ['code', 'state', 'error', 'error_description', 'error_reason']) url.searchParams.delete(key);
-    history.replaceState(null, '', `${url.pathname}${url.search}${url.hash || '#/settings?section=sync'}`);
-  } catch { /* ignore */ }
-
-  const clearFlow = () => { try { sessionStorage.removeItem(PENDING_FLOW_KEY); } catch { /* ignore */ } };
+export async function completeOAuthCallback(params = {}) {
+  const code = String(params.code || '');
+  const state = String(params.state || '');
+  const oauthError = String(params.error || '');
+  const errorDescription = String(params.errorDescription || params.error_description || '');
+  const flow = readPendingFlow();
   if (!flow || flow.providerId == null) return { ok: false, message: 'No pending sign-in was found. Start Connect again.' };
   if (oauthError) {
-    clearFlow();
-    const message = search.get('error_description') || oauthError;
-    try { sessionStorage.setItem(OAUTH_ERROR_KEY, message); } catch { /* ignore */ }
+    clearPendingFlow();
+    const message = errorDescription || oauthError;
+    try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(OAUTH_ERROR_KEY, message); } catch { /* ignore */ }
     return { ok: false, providerId: flow.providerId, message: `Authorization was not completed: ${message}` };
   }
-  if (!code || state !== flow.state) return { ok: false, providerId: flow.providerId, message: 'The sign-in response did not match this session. Start Connect again.' };
+  if (!code || state !== flow.state) {
+    clearPendingFlow();
+    return { ok: false, providerId: flow.providerId, message: 'The sign-in response did not match this session. Start Connect again.' };
+  }
   if (Date.now() - Number(flow.startedAt || 0) > 15 * 60 * 1000) {
-    clearFlow();
+    clearPendingFlow();
     return { ok: false, providerId: flow.providerId, message: 'The sign-in attempt expired. Start Connect again.' };
   }
 
@@ -352,22 +392,51 @@ export async function completeOAuthFromUrl() {
     // Some providers omit a rotated refresh token on re-authorisation; keep the old one.
     if (!nextToken.refreshToken) nextToken.refreshToken = getStoredToken(flow.providerId)?.refreshToken || '';
     saveStoredToken(flow.providerId, nextToken);
-    clearFlow();
-    try { sessionStorage.removeItem(OAUTH_ERROR_KEY); } catch { /* ignore */ }
+    clearPendingFlow();
+    try { if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(OAUTH_ERROR_KEY); } catch { /* ignore */ }
     await store.saveSettings({
       syncProvider: flow.providerId,
       syncMode: 'online',
       syncConnectedAt: new Date().toISOString(),
     });
-    return { ok: true, providerId: flow.providerId };
+    emitStatus();
+    return { ok: true, connected: true, providerId: flow.providerId };
   } catch (error) {
-    try { sessionStorage.setItem(OAUTH_ERROR_KEY, error.message); } catch { /* ignore */ }
+    try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(OAUTH_ERROR_KEY, error.message); } catch { /* ignore */ }
     return { ok: false, providerId: flow.providerId, message: error.message || 'Could not complete sign-in.' };
   }
 }
 
+/**
+ * Handle the OAuth redirect query string if present. Returns a result object
+ * or null when there is nothing to process. Safe to call at every boot.
+ */
+export async function completeOAuthFromUrl() {
+  let search;
+  try { search = new URLSearchParams(location.search); } catch { return null; }
+  const code = search.get('code');
+  const state = search.get('state');
+  const oauthError = search.get('error');
+  if (!code && !state && !oauthError) return null;
+
+  // Clean the callback parameters from the address bar immediately.
+  try {
+    const url = new URL(location.href);
+    for (const key of ['code', 'state', 'error', 'error_description', 'error_reason']) url.searchParams.delete(key);
+    history.replaceState(null, '', `${url.pathname}${url.search}${url.hash || '#/settings?section=sync'}`);
+  } catch { /* ignore */ }
+
+  return completeOAuthCallback({
+    code,
+    state,
+    error: oauthError,
+    errorDescription: search.get('error_description') || search.get('error_reason') || '',
+  });
+}
+
 export function consumeOAuthError() {
   try {
+    if (typeof sessionStorage === 'undefined') return '';
     const message = sessionStorage.getItem(OAUTH_ERROR_KEY);
     sessionStorage.removeItem(OAUTH_ERROR_KEY);
     return message || '';
@@ -424,11 +493,27 @@ const DROPBOX_LEGACY_PATH = `/${SYNC_FILE_NAME}`;
    automatically the first time you sync. Older root-level snapshots are still
    read once so existing data is never lost when migrating. */
 
+async function responseErrorDetail(response) {
+  let text = '';
+  try { text = await response.text(); } catch { /* ignore */ }
+  if (!text) return `HTTP ${response.status}`;
+  try {
+    const data = JSON.parse(text);
+    const detail = data?.error_summary || data?.error?.message || data?.message
+      || (typeof data?.error === 'string' ? data.error : '');
+    if (detail) return `HTTP ${response.status}: ${String(detail).replace(/\s+/g, ' ').slice(0, 220)}`;
+  } catch {
+    const clean = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+    if (clean) return `HTTP ${response.status}: ${clean}`;
+  }
+  return `HTTP ${response.status}`;
+}
+
 async function googleEnsureFolder(accessToken) {
   const query = encodeURIComponent(`name='${SYNC_FOLDER_NAME}' and mimeType='${GOOGLE_FOLDER_MIME}' and 'appDataFolder' in parents and trashed=false`);
   const url = `${GOOGLE_API}?spaces=appDataFolder&q=${query}&fields=${encodeURIComponent('files(id,name)')}&pageSize=10`;
   const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  if (!response.ok) throw new Error(`Google Drive folder lookup failed (HTTP ${response.status}).`);
+  if (!response.ok) throw new Error(`Google Drive folder lookup failed (${await responseErrorDetail(response)}).`);
   const payload = await response.json();
   if (payload.files?.[0]?.id) return payload.files[0].id;
   const create = await fetch(GOOGLE_API, {
@@ -436,7 +521,7 @@ async function googleEnsureFolder(accessToken) {
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: SYNC_FOLDER_NAME, mimeType: GOOGLE_FOLDER_MIME, parents: ['appDataFolder'] }),
   });
-  if (!create.ok) throw new Error(`Google Drive could not create the ${SYNC_FOLDER_NAME} folder (HTTP ${create.status}).`);
+  if (!create.ok) throw new Error(`Google Drive could not create the ${SYNC_FOLDER_NAME} folder (${await responseErrorDetail(create)}).`);
   const meta = await create.json();
   if (!meta.id) throw new Error('Google Drive did not return the new folder ID.');
   return meta.id;
@@ -446,7 +531,7 @@ async function googleFindFileId(accessToken, parentClause) {
   const q = `name='${SYNC_FILE_NAME}' and ${parentClause} and trashed=false`;
   const url = `${GOOGLE_API}?spaces=appDataFolder&q=${encodeURIComponent(q)}&fields=${encodeURIComponent('files(id,name,modifiedTime)')}&pageSize=10`;
   const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  if (!response.ok) throw new Error(`Google Drive request failed (HTTP ${response.status}).`);
+  if (!response.ok) throw new Error(`Google Drive request failed (${await responseErrorDetail(response)}).`);
   const payload = await response.json();
   return payload.files?.[0]?.id || '';
 }
@@ -456,7 +541,7 @@ async function googleDownload(accessToken, fileId) {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Google Drive download failed (HTTP ${response.status}).`);
+  if (!response.ok) throw new Error(`Google Drive download failed (${await responseErrorDetail(response)}).`);
   return response.text();
 }
 
@@ -467,7 +552,7 @@ async function googleUpload(accessToken, fileId, body, folderId) {
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: SYNC_FILE_NAME, parents: [folderId || 'appDataFolder'] }),
     });
-    if (!metaResponse.ok) throw new Error(`Google Drive could not create the sync file (HTTP ${metaResponse.status}).`);
+    if (!metaResponse.ok) throw new Error(`Google Drive could not create the sync file (${await responseErrorDetail(metaResponse)}).`);
     const meta = await metaResponse.json();
     fileId = meta.id;
   }
@@ -476,21 +561,21 @@ async function googleUpload(accessToken, fileId, body, folderId) {
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body,
   });
-  if (!upload.ok) throw new Error(`Google Drive upload failed (HTTP ${upload.status}).`);
+  if (!upload.ok) throw new Error(`Google Drive upload failed (${await responseErrorDetail(upload)}).`);
   return { fileId, folderId };
 }
 
 async function onedriveEnsureFolder(accessToken) {
   const probe = await fetch(ONEDRIVE_FOLDER_URL, { headers: { Authorization: `Bearer ${accessToken}` } });
   if (probe.ok) return;
-  if (probe.status !== 404) throw new Error(`OneDrive folder lookup failed (HTTP ${probe.status}).`);
+  if (probe.status !== 404) throw new Error(`OneDrive folder lookup failed (${await responseErrorDetail(probe)}).`);
   const create = await fetch(`${ONEDRIVE_APPROOT}/children`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: SYNC_FOLDER_NAME, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
   });
   if (create.ok || create.status === 409) return;
-  throw new Error(`OneDrive could not create the ${SYNC_FOLDER_NAME} folder (HTTP ${create.status}).`);
+  throw new Error(`OneDrive could not create the ${SYNC_FOLDER_NAME} folder (${await responseErrorDetail(create)}).`);
 }
 
 async function dropboxEnsureFolder(accessToken) {
@@ -499,8 +584,18 @@ async function dropboxEnsureFolder(accessToken) {
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: DROPBOX_FOLDER, autorename: false }),
   });
-  if (response.ok || response.status === 409) return;
-  throw new Error(`Dropbox could not create the ${SYNC_FOLDER_NAME} folder (HTTP ${response.status}).`);
+  if (response.ok) return;
+  if (response.status === 409) {
+    let summary = '';
+    try {
+      const payload = await response.json();
+      summary = String(payload?.error_summary || payload?.error?.['.tag'] || '');
+    } catch { /* handled below */ }
+    // Already exists: create_folder_v2 reports path/conflict/folder.
+    if (summary.includes('conflict') && summary.includes('folder')) return;
+    throw new Error(`Dropbox could not create the ${SYNC_FOLDER_NAME} folder (HTTP 409${summary ? `: ${summary.replace(/\s+/g, ' ').slice(0, 200)}` : ''}).`);
+  }
+  throw new Error(`Dropbox could not create the ${SYNC_FOLDER_NAME} folder (${await responseErrorDetail(response)}).`);
 }
 
 async function dropboxDownload(accessToken, path) {
@@ -511,8 +606,16 @@ async function dropboxDownload(accessToken, path) {
       'Dropbox-API-Arg': JSON.stringify({ path }),
     },
   });
-  if (response.status === 409) return { missing: true };
-  if (!response.ok) throw new Error(`Dropbox download failed (HTTP ${response.status}).`);
+  if (response.status === 409) {
+    let payload = null;
+    try { payload = await response.json(); } catch { /* handled below */ }
+    const summary = String(payload?.error_summary || '');
+    const pathTag = payload?.error?.path?.['.tag'] || '';
+    const errorTag = payload?.error?.['.tag'] || '';
+    if (summary.includes('not_found') || pathTag === 'not_found' || errorTag === 'not_found') return { missing: true };
+    throw new Error(`Dropbox download failed (HTTP 409${summary ? `: ${summary.replace(/\s+/g, ' ').slice(0, 200)}` : ''}).`);
+  }
+  if (!response.ok) throw new Error(`Dropbox download failed (${await responseErrorDetail(response)}).`);
   return { missing: false, text: await response.text() };
 }
 
@@ -553,13 +656,13 @@ const adapters = {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (response.ok) return { text: await response.text(), meta: { folderReady: true } };
-      if (response.status !== 404) throw new Error(`OneDrive download failed (HTTP ${response.status}).`);
+      if (response.status !== 404) throw new Error(`OneDrive download failed (${await responseErrorDetail(response)}).`);
       // Fall back to a pre-folder snapshot at the app folder root.
       const legacy = await fetch(`${ONEDRIVE_LEGACY_FILE}:/content`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (legacy.ok) return { text: await legacy.text(), meta: { legacy: true } };
-      if (legacy.status !== 404) throw new Error(`OneDrive download failed (HTTP ${legacy.status}).`);
+      if (legacy.status !== 404) throw new Error(`OneDrive download failed (${await responseErrorDetail(legacy)}).`);
       return { text: null, meta: {} };
     },
     async push(accessToken, text) {
@@ -569,7 +672,7 @@ const adapters = {
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         body: text,
       });
-      if (!response.ok) throw new Error(`OneDrive upload failed (HTTP ${response.status}).`);
+      if (!response.ok) throw new Error(`OneDrive upload failed (${await responseErrorDetail(response)}).`);
       return { folderReady: true };
     },
   },
@@ -595,7 +698,7 @@ const adapters = {
         },
         body: text,
       });
-      if (!response.ok) throw new Error(`Dropbox upload failed (HTTP ${response.status}).`);
+      if (!response.ok) throw new Error(`Dropbox upload failed (${await responseErrorDetail(response)}).`);
       return {};
     },
   },

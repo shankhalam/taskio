@@ -926,6 +926,176 @@ test('OAuth helpers build PKCE authorization URLs for all three providers', asyn
   assert.throws(() => sync.buildAuthUrl('google-drive', { clientId: 'x', redirectUri: '', codeChallenge: 'c', state: 's' }), /redirect URI/i);
 });
 
+test('default redirect URI follows the web app URL and uses a stable HTTPS callback on desktop', () => {
+  const previousDesktop = window.taskioDesktop;
+  try {
+    delete window.taskioDesktop;
+    assert.equal(sync.defaultRedirectUri(), 'http://localhost:8080/app/');
+    window.taskioDesktop = { isDesktop: true };
+    assert.equal(sync.defaultRedirectUri(), sync.DESKTOP_REDIRECT_URI);
+    assert.equal(sync.DESKTOP_REDIRECT_URI, 'https://shankhalam.github.io/taskio/app/');
+  } finally {
+    if (previousDesktop === undefined) delete window.taskioDesktop;
+    else window.taskioDesktop = previousDesktop;
+  }
+});
+
+test('desktop OAuth completes in-app and hands the callback to the PKCE token exchange', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSaveSettings = store.saveSettings;
+  const originalSettings = store.settings;
+  const previousDesktop = window.taskioDesktop;
+  const prevSession = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const session = createMemoryStorage();
+  let seen = null;
+  const tokenCalls = [];
+
+  Object.defineProperty(globalThis, 'sessionStorage', { value: session, configurable: true });
+  store.saveSettings = async (patch) => {
+    store.settings = { ...store.settings, ...patch };
+    return store.settings;
+  };
+  globalThis.fetch = async (url, options) => {
+    tokenCalls.push({ url: String(url), options });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        access_token: 'dropbox-access',
+        refresh_token: 'dropbox-refresh',
+        expires_in: 3600,
+        token_type: 'bearer',
+      }),
+    };
+  };
+  try {
+    memoryStorage.clear();
+    window.taskioDesktop = {
+      isDesktop: true,
+      oauth: {
+        start: async (request) => {
+          seen = request;
+          const auth = new URL(request.authUrl);
+          assert.equal(auth.hostname, 'www.dropbox.com');
+          assert.equal(auth.searchParams.get('redirect_uri'), sync.DESKTOP_REDIRECT_URI);
+          assert.equal(auth.searchParams.get('code_challenge_method'), 'S256');
+          assert.equal(auth.searchParams.get('token_access_type'), 'offline');
+          assert.equal(request.redirectUri, sync.DESKTOP_REDIRECT_URI);
+          return {
+            code: 'dropbox-auth-code',
+            state: auth.searchParams.get('state'),
+            error: '',
+            errorDescription: '',
+          };
+        },
+      },
+    };
+
+    const result = await sync.beginOAuth('dropbox', {
+      clientId: 'dropbox-app-key',
+      clientSecret: '',
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.connected, true);
+    assert.equal(result.providerId, 'dropbox');
+    assert.ok(seen, 'desktop bridge should receive the authorization URL');
+    assert.equal(store.setting('syncProvider'), 'dropbox');
+    assert.equal(store.setting('syncMode'), 'online');
+    assert.equal(sync.getStoredToken('dropbox')?.accessToken, 'dropbox-access');
+    assert.equal(sync.getStoredToken('dropbox')?.refreshToken, 'dropbox-refresh');
+    assert.equal(session.getItem('taskio:sync-oauth-flow'), null);
+    assert.equal(tokenCalls.length, 1);
+    assert.equal(tokenCalls[0].url, sync.SYNC_PROVIDERS.dropbox.tokenUrl);
+    const form = new URLSearchParams(tokenCalls[0].options.body);
+    assert.equal(form.get('grant_type'), 'authorization_code');
+    assert.equal(form.get('code'), 'dropbox-auth-code');
+    assert.equal(form.get('client_id'), 'dropbox-app-key');
+    assert.equal(form.get('redirect_uri'), sync.DESKTOP_REDIRECT_URI);
+    assert.ok(form.get('code_verifier'), 'PKCE verifier must be sent to the token endpoint');
+    assert.equal(form.get('client_secret'), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+    store.saveSettings = originalSaveSettings;
+    store.settings = originalSettings;
+    memoryStorage.clear();
+    if (prevSession) Object.defineProperty(globalThis, 'sessionStorage', prevSession);
+    else delete globalThis.sessionStorage;
+    if (previousDesktop === undefined) delete window.taskioDesktop;
+    else window.taskioDesktop = previousDesktop;
+  }
+});
+
+test('OAuth callback errors, state mismatches and cancellations fail clearly', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSaveSettings = store.saveSettings;
+  const originalSettings = store.settings;
+  const prevSession = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const session = createMemoryStorage();
+  let fetchCount = 0;
+  const seedFlow = () => {
+    session.setItem('taskio:sync-oauth-flow', JSON.stringify({
+      providerId: 'dropbox',
+      clientId: 'client-1',
+      redirectUri: 'https://shankhalam.github.io/taskio/app/',
+      verifier: 'v'.repeat(64),
+      state: 'expected-state',
+      startedAt: Date.now(),
+    }));
+  };
+
+  Object.defineProperty(globalThis, 'sessionStorage', { value: session, configurable: true });
+  store.saveSettings = async (patch) => {
+    store.settings = { ...store.settings, ...patch };
+    return store.settings;
+  };
+  globalThis.fetch = async () => {
+    fetchCount += 1;
+    throw new Error('unexpected token request');
+  };
+  try {
+    memoryStorage.clear();
+
+    assert.equal((await sync.completeOAuthCallback({ code: 'c', state: 'expected-state' })).ok, false, 'missing pending flow should fail');
+    assert.match((await sync.completeOAuthCallback({ code: 'c', state: 'expected-state' })).message, /No pending sign-in/i);
+
+    seedFlow();
+    const denied = await sync.completeOAuthCallback({ error: 'access_denied', errorDescription: 'User denied access' });
+    assert.equal(denied.ok, false);
+    assert.equal(denied.providerId, 'dropbox');
+    assert.match(denied.message, /User denied access/);
+    assert.equal(session.getItem('taskio:sync-oauth-flow'), null, 'failed flow should be cleared');
+    assert.equal(sync.consumeOAuthError(), 'User denied access');
+
+    seedFlow();
+    const mismatch = await sync.completeOAuthCallback({ code: 'c', state: 'wrong-state' });
+    assert.equal(mismatch.ok, false);
+    assert.match(mismatch.message, /did not match/i);
+    assert.equal(session.getItem('taskio:sync-oauth-flow'), null, 'state mismatch should be cleared');
+    assert.equal(fetchCount, 0, 'invalid callbacks must not reach the token endpoint');
+
+    // Desktop cancellation returns a clear canceled result without throwing.
+    memoryStorage.clear();
+    const previousDesktop = window.taskioDesktop;
+    window.taskioDesktop = { isDesktop: true, oauth: { start: async () => ({ canceled: true }) } };
+    try {
+      const canceled = await sync.beginOAuth('dropbox', { clientId: 'client-1' });
+      assert.equal(canceled.ok, false);
+      assert.equal(canceled.canceled, true);
+      assert.equal(session.getItem('taskio:sync-oauth-flow'), null);
+    } finally {
+      if (previousDesktop === undefined) delete window.taskioDesktop;
+      else window.taskioDesktop = previousDesktop;
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    store.saveSettings = originalSaveSettings;
+    store.settings = originalSettings;
+    memoryStorage.clear();
+    if (prevSession) Object.defineProperty(globalThis, 'sessionStorage', prevSession);
+    else delete globalThis.sessionStorage;
+  }
+});
+
 test('default sync state is offline with no provider connected', () => {
   const state = sync.getSyncState();
   assert.equal(state.mode, 'offline');
@@ -1155,6 +1325,13 @@ test('desktop shell supplies a YouTube HTTPS referrer and a locked-down article 
   const preload = fs.readFileSync(path.join(ROOT, 'electron', 'preload.js'), 'utf8');
   assert.match(preload, /news:\s*\{/);
   assert.match(preload, /fetchArticle:/);
+  assert.match(main, /taskio:oauth:start/);
+  assert.match(main, /oauthRedirectMatches/);
+  assert.match(main, /will-redirect/);
+  assert.match(main, /will-navigate/);
+  assert.match(main, /event\.sender !== mainWindow\.webContents/);
+  assert.match(preload, /oauth:\s*\{/);
+  assert.match(preload, /taskio:oauth:start/);
   const css = fs.readFileSync(path.join(ROOT, 'app', 'css', 'modules.css'), 'utf8');
   assert.match(css, /\.yt-frame[^{]*\{[^}]*width:\s*2px/);
   assert.match(css, /\.yt-frame[^{]*\{[^}]*height:\s*2px/);

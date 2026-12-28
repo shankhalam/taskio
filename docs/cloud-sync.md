@@ -20,17 +20,22 @@ Taskio is offline-first. **Offline Mode is the default** and makes no sync reque
 | --- | --- | --- | --- |
 | **Google Drive** | `https://www.googleapis.com/auth/drive.appdata` | `Taskio/taskio-sync.json` inside the hidden `appDataFolder` | OAuth 2.0 Web application client ID **and client secret**; enable the Google Drive API; add the app URL as an authorised redirect URI. |
 | **Microsoft OneDrive** | `offline_access Files.ReadWrite.AppFolder` | `/Taskio/taskio-sync.json` inside the app folder (`special/approot`) | Entra app registration with a **Single-page application (SPA)** redirect URI and the Application (client) ID. No client secret. |
-| **Dropbox** | `files.content.read files.content.write` | `/Taskio/taskio-sync.json` inside the app folder | Dropbox app with **App folder** access (configured in the Dropbox app console) and the App key. No app secret (PKCE). |
+| **Dropbox** | `files.content.read files.content.write` | `/Taskio/taskio-sync.json` inside the app folder (`Apps → your app → Taskio/taskio-sync.json` in Dropbox) | Dropbox app with **App folder** access (configured in the Dropbox app console) and the App key. No app secret (PKCE); enable **Allow public clients** for PKCE. |
 
 Each adapter automatically creates the dedicated `Taskio` folder in its private app area on first sync. Snapshots created by older builds at the app-folder root (`taskio-sync.json` / `/taskio-sync.json`) are still read once and migrated into `Taskio/` on the next push.
 
-The redirect URI shown in Settings defaults to the current app URL without hash/query (for example `https://user.github.io/taskio/app/`). It must exactly match the redirect URI registered with the provider.
+The redirect URI shown in Settings defaults to:
+
+- **Web/PWA:** the current app URL without hash/query (for example `https://user.github.io/taskio/app/`).
+- **Desktop:** the stable HTTPS URL `https://shankhalam.github.io/taskio/app/`. The desktop app never loads this URL; its dedicated sign-in window intercepts the redirect before any network request and hands the `code`/`state` callback straight back to Taskio.
+
+The redirect URI must exactly match the value registered with the provider. On desktop you may use a different `https://` redirect URI instead, as long as it also exactly matches both the provider console and the Redirect URI field in Taskio's setup dialog.
 
 ### Connecting
 
 1. Open **Settings → Cloud sync**.
 2. Click a provider card. If no credentials are saved yet, a compact setup dialog asks for your own OAuth client ID (and client secret for Google Drive) plus the redirect URI; otherwise Taskio goes straight to provider sign-in.
-3. Sign in and authorise access. On return, Taskio completes the PKCE token exchange, stores the token/secret in `localStorage`, enables Online Mode and immediately creates the dedicated `Taskio/` folder, pushes/pulls the snapshot and merges it. Errors are shown as a toast and in Settings.
+3. Sign in and authorise access. On the web, the tab returns to the app URL. On desktop, sign-in happens in a dedicated hardened Taskio window (no preload, Node.js or webviews) and the window closes automatically when the provider redirects to the registered HTTPS redirect URI. Taskio then completes the PKCE token exchange in the main renderer, stores the token/secret in `localStorage`, enables Online Mode and immediately creates the dedicated `Taskio/` folder, pushes/pulls the snapshot and merges it. Errors are shown as a toast and in Settings.
 
 If you revoke access in the provider's console, disconnect and reconnect in Taskio.
 
@@ -99,7 +104,17 @@ Each sync performs: flush tombstones → ensure a valid access token (refreshing
 - Pure merge/tombstone/conflict logic is covered by `tests/core.test.mjs`.
 - OAuth and provider API calls need real developer credentials and network access; they are intentionally not exercised by automated tests.
 - Each provider stores one snapshot file, so sync is eventually consistent rather than a real-time CRDT. The merge is lossless for distinct IDs and keeps a conflict copy when `keep-both` is selected.
-- Browser-only OAuth redirects require the app to be registered with an exact redirect URI. Desktop builds also perform OAuth in the renderer window; register the same redirect origin used by the app.
+- OAuth redirects require the exact redirect URI to be registered in the provider's console. Web builds redirect the current tab; desktop builds intercept the redirect inside a dedicated sign-in window, so register the desktop default `https://shankhalam.github.io/taskio/app/` (or the custom HTTPS URI entered in the setup dialog).
+
+### Dropbox setup checklist
+
+1. In the Dropbox App Console create an app with **App folder** access (not Full Dropbox) and choose **Scoped access**.
+2. Copy the **App key** into Taskio's Dropbox setup dialog; no app secret is needed.
+3. Under the app's **Settings → OAuth 2**, add the exact Redirect URI shown in Taskio and turn on **Allow public clients** (this enables PKCE).
+4. Under **Permissions**, enable `files.content.read` and `files.content.write`.
+5. Sign in, then open Dropbox's **Apps → your app** folder. Taskio creates `Taskio/taskio-sync.json` there after the first sync. With App folder access the app's folder lives under `Apps/`, not at the root of Dropbox.
+
+If sign-in succeeds but the snapshot does not appear, check the Taskio toast and **Settings → Cloud sync** for the provider error, confirm the Redirect URI matches character-for-character (including the trailing slash), confirm **Allow public clients** is on, and confirm both file permissions are enabled on the app. In the desktop app the old broken flow opened the redirect in an external browser and left Taskio waiting; current builds complete sign-in inside Taskio's own sign-in window and sync immediately.
 
 ## Disabling or removing sync
 

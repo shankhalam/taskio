@@ -31,4 +31,7 @@ contextBridge.exposeInMainWorld('taskioDesktop', {
     fetchArticle: (url) => ipcRenderer.invoke('taskio:news:fetchArticle', url),
     fetchArticleMarkdown: (url) => ipcRenderer.invoke('taskio:news:fetchArticleMarkdown', url),
   },
+  oauth: {
+    start: (payload) => ipcRenderer.invoke('taskio:oauth:start', payload),
+  },
 });

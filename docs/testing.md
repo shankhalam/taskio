@@ -29,7 +29,7 @@ Tests use a reduced PBKDF2 iteration count for speed. Production vaults use 310,
 - QR encoder (versions/ECC/masks, SVG output, validation)
 - Barcode encoders (Code 128, Code 39, EAN-13, EAN-8, UPC-A, check digits, validation)
 - News feed URL building, custom RSS feed validation/proxy fallback/cache separation, canonical URLs, dedupe and sorting
-- Cloud sync snapshot merge: newest vs keep-both, tombstones, no duplicates, dedicated `Taskio/` folder metadata and Online Mode local fallback
+- Cloud sync snapshot merge: newest vs keep-both, tombstones, no duplicates, dedicated `Taskio/` folder metadata and Online Mode local fallback; desktop OAuth in-app callback, PKCE token exchange, callback error/state-mismatch/cancellation handling, redirect URI defaults and Electron sign-in bridge guards
 - Translate provider selection (browser, LibreTranslate endpoint and Google Translate), Google Translate URL generation and explanatory errors when unavailable
 - Per-module last-opened folder helpers and notes sanitizer colour/highlight/separator rules
 - Utility Prints template coverage (removed HR/People, required practical templates, unique ids)
@@ -202,7 +202,8 @@ Serve the app with `python3 -m http.server 8080` and open `http://localhost:8080
 
 - [ ] Default mode is Offline; Settings → Cloud sync shows provider not connected and no sync requests are made.
 - [ ] Clicking a provider opens the setup dialog when credentials are missing, or starts sign-in directly when saved; invalid/missing credentials show clear validation and the redirect URI is displayed.
-- [ ] Google Drive / OneDrive / Dropbox OAuth PKCE flow completes and returns to Settings → Cloud sync with a success toast.
+- [ ] Google Drive / OneDrive / Dropbox OAuth PKCE flow completes and returns to Settings → Cloud sync with a success toast. On desktop, sign-in happens in a dedicated Taskio window (not an external browser) and closes automatically when redirected to the registered HTTPS redirect URI; cancel, timeout and provider errors show clear toasts.
+- [ ] Dropbox: Redirect URI matches the app console exactly, **Allow public clients** is enabled for PKCE, `files.content.read` and `files.content.write` are enabled, and `Taskio/taskio-sync.json` appears under Dropbox's `Apps → your app → Taskio/` folder after connecting.
 - [ ] The dedicated `Taskio/taskio-sync.json` folder/file is created automatically on first sync; legacy root snapshots are migrated once.
 - [ ] In Online Mode, going offline falls back to the local database with a clear notice and syncs queued changes on reconnect.
 - [ ] Manual sync pushes/pulls snapshot; second device merges without duplicates; deletions propagate via tombstones.

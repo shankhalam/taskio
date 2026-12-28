@@ -421,6 +421,199 @@ function registerNewsHandlers() {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Cloud sync sign-in window                                                   */
+/* -------------------------------------------------------------------------- */
+
+const OAUTH_ALLOWED_HOSTS = new Set([
+  'accounts.google.com',
+  'login.microsoftonline.com',
+  'www.dropbox.com',
+]);
+const OAUTH_WINDOW_TIMEOUT_MS = 10 * 60 * 1000;
+let activeOAuthWindow = null;
+
+function oauthRedirectMatches(urlString, redirectUri) {
+  try {
+    const current = new URL(urlString);
+    const expected = new URL(redirectUri);
+    const normalizePath = (value) => (value.replace(/\/+$/, '') || '/');
+    return current.origin === expected.origin
+      && normalizePath(current.pathname) === normalizePath(expected.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function oauthCallbackPayload(urlString) {
+  const params = new URL(urlString).searchParams;
+  return {
+    code: params.get('code') || '',
+    state: params.get('state') || '',
+    error: params.get('error') || '',
+    errorDescription: params.get('error_description') || params.get('error_reason') || '',
+  };
+}
+
+function openOAuthWindow(authUrl, redirectUri) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let child = null;
+    let timer = null;
+    const popups = new Set();
+
+    const closePopups = () => {
+      for (const popup of popups) {
+        try { if (!popup.isDestroyed()) popup.close(); } catch { /* ignore */ }
+      }
+      popups.clear();
+    };
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (activeOAuthWindow === child) activeOAuthWindow = null;
+      closePopups();
+      if (child && !child.isDestroyed()) child.close();
+      resolve(result);
+    };
+
+    let auth;
+    try { auth = new URL(authUrl); } catch { resolve({ ok: false, message: 'Invalid sign-in address.' }); return; }
+    if (auth.protocol !== 'https:' || !OAUTH_ALLOWED_HOSTS.has(auth.hostname)) {
+      resolve({ ok: false, message: 'Unsupported sign-in provider address.' });
+      return;
+    }
+    if (!/^https?:\/\//i.test(redirectUri)) {
+      resolve({ ok: false, message: 'Invalid OAuth redirect URI.' });
+      return;
+    }
+
+    if (activeOAuthWindow && !activeOAuthWindow.isDestroyed()) {
+      try { activeOAuthWindow.close(); } catch { /* ignore */ }
+    }
+
+    const safeWebPreferences = () => ({
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      spellcheck: false,
+      webviewTag: false,
+    });
+
+    const interceptCallback = (event, url) => {
+      if (!oauthRedirectMatches(url, redirectUri)) return false;
+      event.preventDefault();
+      finish(oauthCallbackPayload(url));
+      return true;
+    };
+
+    // Keep provider sign-in (and any account-chooser popup it opens) inside
+    // hardened windows whose navigation stays on HTTPS. When any window
+    // reaches the configured redirect URI, intercept it before the network
+    // request so the callback code is handed straight back to the renderer.
+    const guardWebContents = (webContents, { primary = false } = {}) => {
+      webContents.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
+        if (isMainFrame === false) return;
+        interceptCallback(event, url);
+      });
+      webContents.on('will-navigate', (event, url) => {
+        if (interceptCallback(event, url)) return;
+        if (!/^https:\/\//i.test(url)) event.preventDefault();
+      });
+      if (primary) {
+        webContents.on('did-fail-load', (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
+          if (isMainFrame === false || errorCode === -3) return;
+          finish({ ok: false, message: `Could not load the sign-in page (${errorDescription || errorCode}).` });
+        });
+      }
+      webContents.setWindowOpenHandler(({ url }) => {
+        if (!/^https:\/\//i.test(url)) return { action: 'deny' };
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            parent: mainWindow || undefined,
+            width: 560,
+            height: 720,
+            minWidth: 420,
+            minHeight: 560,
+            show: false,
+            autoHideMenuBar: true,
+            backgroundColor: '#ffffff',
+            title: 'Sign in to Taskio',
+            webPreferences: safeWebPreferences(),
+          },
+        };
+      });
+      webContents.on('did-create-window', (popup) => {
+        popups.add(popup);
+        popup.once('ready-to-show', () => {
+          if (!popup.isDestroyed()) popup.show();
+        });
+        popup.on('closed', () => popups.delete(popup));
+        guardWebContents(popup.webContents);
+      });
+    };
+
+    child = new BrowserWindow({
+      parent: mainWindow || undefined,
+      modal: Boolean(mainWindow),
+      width: 560,
+      height: 720,
+      minWidth: 420,
+      minHeight: 560,
+      show: false,
+      autoHideMenuBar: true,
+      backgroundColor: '#ffffff',
+      title: 'Sign in to Taskio',
+      webPreferences: safeWebPreferences(),
+    });
+    activeOAuthWindow = child;
+
+    // Some providers reject embedded Electron user agents; present as the
+    // bundled Chromium browser instead.
+    try {
+      const agent = child.webContents.getUserAgent().replace(/\sElectron\/\S+/i, '');
+      child.webContents.setUserAgent(agent);
+    } catch { /* ignore */ }
+
+    child.once('ready-to-show', () => {
+      if (child && !child.isDestroyed()) child.show();
+    });
+    child.on('closed', () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        if (activeOAuthWindow === child) activeOAuthWindow = null;
+        closePopups();
+        resolve({ canceled: true });
+      }
+    });
+    guardWebContents(child.webContents, { primary: true });
+
+    timer = setTimeout(() => finish({ canceled: true, message: 'Sign-in timed out.' }), OAUTH_WINDOW_TIMEOUT_MS);
+    child.loadURL(authUrl).catch((error) => {
+      if (error?.code === 'ERR_ABORTED') return;
+      finish({ ok: false, message: error?.message || 'Could not open the sign-in page.' });
+    });
+  });
+}
+
+function registerOAuthHandler() {
+  ipcMain.handle('taskio:oauth:start', async (event, payload) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Sign-in is only available from the main Taskio window.');
+    if (!payload || typeof payload !== 'object') throw new Error('Invalid sign-in request.');
+    const authUrl = String(payload.authUrl || '');
+    const redirectUri = String(payload.redirectUri || '');
+    if (!/^https:\/\//i.test(authUrl)) throw new Error('Invalid sign-in URL.');
+    if (!/^https?:\/\//i.test(redirectUri)) throw new Error('Invalid OAuth redirect URI.');
+    return openOAuthWindow(authUrl, redirectUri);
+  });
+}
+
+/* -------------------------------------------------------------------------- */
 /* SQLite                                                                      */
 /* -------------------------------------------------------------------------- */
 
@@ -695,6 +888,7 @@ if (!gotLock) {
     installYouTubeReferer();
     registerDatabaseHandlers();
     registerNewsHandlers();
+    registerOAuthHandler();
     buildMenu();
     createWindow();
 

@@ -33,6 +33,15 @@ export const DEFAULT_SETTINGS = {
   reduceMotion: false,
   dashboardOrder: ['tasks', 'events', 'actions', 'finance', 'notes', 'bookmarks', 'files', 'productivity'],
   dashboardHidden: ['actions', 'finance', 'notes', 'bookmarks', 'files', 'productivity'],
+  dashboardHeroStyle: 'gradient',
+  dashboardCardStyle: 'elevated',
+  dashboardDensity: 'comfortable',
+  dashboardShowStats: true,
+  dashboardShowQuickLinks: true,
+  dashboardSpans: {},
+  lastFolders: {},
+  newsFeeds: [],
+  newsActiveSource: 'edition',
   vaultMeta: null,
   fileboxMeta: null,
   lastBackupAt: null,
@@ -118,6 +127,15 @@ class Store extends EventTarget {
     if (!this.settings.syncMode) patch.syncMode = 'offline';
     if (typeof this.settings.syncAuto !== 'boolean') patch.syncAuto = true;
     if (!this.settings.newsProxy || this.settings.newsProxy === 'https://api.allorigins.win/raw?url={url}') patch.newsProxy = 'https://api.rss2json.com/v1/api.json?rss_url={url}';
+    if (!Array.isArray(this.settings.newsFeeds)) patch.newsFeeds = [];
+    if (!this.settings.newsActiveSource) patch.newsActiveSource = 'edition';
+    if (!['gradient', 'minimal', 'solid'].includes(this.settings.dashboardHeroStyle)) patch.dashboardHeroStyle = 'gradient';
+    if (!['elevated', 'flat', 'outlined'].includes(this.settings.dashboardCardStyle)) patch.dashboardCardStyle = 'elevated';
+    if (!['comfortable', 'cozy'].includes(this.settings.dashboardDensity)) patch.dashboardDensity = 'comfortable';
+    if (typeof this.settings.dashboardShowStats !== 'boolean') patch.dashboardShowStats = true;
+    if (typeof this.settings.dashboardShowQuickLinks !== 'boolean') patch.dashboardShowQuickLinks = true;
+    if (!this.settings.dashboardSpans || typeof this.settings.dashboardSpans !== 'object') patch.dashboardSpans = {};
+    if (!this.settings.lastFolders || typeof this.settings.lastFolders !== 'object') patch.lastFolders = {};
     // Persist any queued offline changes from legacy installs if present.
     for (const note of this.all('notes')) {
       if (note.content == null) continue;
@@ -145,6 +163,24 @@ class Store extends EventTarget {
 
   setting(key) {
     return this.settings[key];
+  }
+
+  lastFolder(scope, fallback = '') {
+    const value = this.settings.lastFolders?.[scope];
+    return typeof value === 'string' && value ? value : fallback;
+  }
+
+  setLastFolder(scope, value) {
+    const normalized = String(value ?? '');
+    const current = this.settings.lastFolders && typeof this.settings.lastFolders === 'object'
+      ? this.settings.lastFolders
+      : {};
+    if ((current[scope] || '') === normalized) return;
+    const next = { ...current };
+    if (normalized) next[scope] = normalized;
+    else delete next[scope];
+    this.settings = { ...this.settings, lastFolders: next };
+    settingsRepo.patch({ lastFolders: next }).catch((error) => console.warn('Could not save last opened folder', error));
   }
 
   async saveSettings(patch, { silent = false } = {}) {

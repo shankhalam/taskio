@@ -32,6 +32,7 @@ const fileState = {
   files: [],
   folders: [],
   filter: 'all',
+  expanded: new Set(),
   search: '',
   sort: 'date',
   selectMode: false,
@@ -94,7 +95,10 @@ async function unlockWithKey(key) {
   fileState.files = files;
   fileState.folders = folders;
   fileState.meta = vaultMeta();
-  fileState.filter = 'all';
+  const savedFilter = store.lastFolder('filebox', 'all');
+  const validFilters = new Set(['all', 'recent', 'trash', ...folders.map((folder) => folder.id)]);
+  fileState.filter = validFilters.has(savedFilter) ? savedFilter : 'all';
+  fileState.expanded = new Set(folderPathIds(fileState.filter));
   fileState.selected.clear();
   registerProvider();
   attachActivityTracking();
@@ -133,6 +137,7 @@ function lockFilebox({ silent = false } = {}) {
   fileState.key = null;
   fileState.files = [];
   fileState.folders = [];
+  fileState.expanded = new Set();
   fileState.selected.clear();
   fileState.selectMode = false;
   if (fileState.providerOff) { fileState.providerOff(); fileState.providerOff = null; }
@@ -207,6 +212,31 @@ function flattenFolders(parentId = '', depth = 0, out = []) {
   childrenOf(parentId).forEach((folder) => {
     out.push({ folder, depth });
     flattenFolders(folder.id, depth + 1, out);
+  });
+  return out;
+}
+
+/** Ancestor chain (inclusive) for a folder, used to expand only the last opened branch. */
+function folderPathIds(folderId) {
+  const ids = [];
+  if (!folderId || ['all', 'recent', 'trash'].includes(folderId)) return ids;
+  let current = fileState.folders.find((folder) => folder.id === folderId);
+  const seen = new Set();
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    ids.unshift(current.id);
+    current = current.parentId ? fileState.folders.find((folder) => folder.id === current.parentId) : null;
+  }
+  return ids;
+}
+
+/** Folder sidebar tree: only expanded branches are rendered. */
+function visibleFolderTree(parentId = '', depth = 0, out = []) {
+  childrenOf(parentId).forEach((folder) => {
+    const hasChildren = fileState.folders.some((item) => (item.parentId || '') === folder.id);
+    const expanded = fileState.expanded.has(folder.id);
+    out.push({ folder, depth, hasChildren, expanded });
+    if (hasChildren && expanded) visibleFolderTree(folder.id, depth + 1, out);
   });
   return out;
 }
@@ -463,7 +493,7 @@ function renderLock(root, rerender) {
 function renderVault(root, ctx, rerender) {
   const render = () => {
     const files = visibleFiles();
-    const folders = flattenFolders();
+    const folders = visibleFolderTree();
     const activeFolder = fileState.filter === 'trash' ? null : fileState.folders.find((folder) => folder.id === fileState.filter);
     const isRoot = ['all', 'recent'].includes(fileState.filter);
 
@@ -506,9 +536,12 @@ function renderVault(root, ctx, rerender) {
             <button class="fb-folder ${fileState.filter === 'recent' ? 'is-active' : ''}" data-filter="recent">${icon('clock', 15)}<span>Recent</span><span class="count">${fileState.files.filter((f) => !f.deletedAt).slice(0, 20).length}</span></button>
             <button class="fb-folder ${fileState.filter === 'trash' ? 'is-active' : ''}" data-filter="trash">${icon('trash', 15)}<span>Recycle bin</span><span class="count">${fileState.files.filter((f) => f.deletedAt).length}</span></button>
             <div class="nav-section-label" style="padding:12px 12px 4px">Folders</div>
-            ${folders.length ? folders.map(({ folder, depth }) => `
-              <div class="fb-folder ${fileState.filter === folder.id ? 'is-active' : ''}" data-filter="${folder.id}" role="button" tabindex="0" style="padding-left:${12 + depth * 14}px">
-                ${icon(depth ? 'folder' : 'folder', 15)}<span>${escapeHtml(folder.name)}</span>
+            ${folders.length ? folders.map(({ folder, depth, hasChildren, expanded }) => `
+              <div class="fb-folder ${fileState.filter === folder.id ? 'is-active' : ''}" data-filter="${folder.id}" role="button" tabindex="0" style="padding-left:${8 + depth * 14}px">
+                ${hasChildren
+                  ? `<button class="fb-tree-toggle" data-folder-toggle="${folder.id}" aria-label="${expanded ? 'Collapse' : 'Expand'} ${escapeHtml(folder.name)}" aria-expanded="${expanded}">${icon(expanded ? 'chevron-down' : 'chevron-right', 12)}</button>`
+                  : '<span class="fb-tree-spacer" aria-hidden="true"></span>'}
+                ${icon('folder', 15)}<span>${escapeHtml(folder.name)}</span>
                 <span class="count">${fileState.files.filter((f) => !f.deletedAt && f.folderId === folder.id).length}</span>
                 <button class="icon-btn sm" data-folder-menu="${folder.id}" aria-label="Folder options" style="margin-left:auto;width:22px;height:22px">${icon('more-horizontal', 13)}</button>
               </div>`).join('') : '<p class="tiny subtle" style="padding:6px 16px">No folders yet.</p>'}
@@ -700,11 +733,24 @@ function renderVault(root, ctx, rerender) {
   };
 
   const onClick = async (event) => {
+    const treeToggle = event.target.closest('[data-folder-toggle]');
+    if (treeToggle) {
+      event.stopPropagation();
+      const id = treeToggle.dataset.folderToggle;
+      if (fileState.expanded.has(id)) fileState.expanded.delete(id);
+      else fileState.expanded.add(id);
+      render();
+      return;
+    }
     const filterBtn = event.target.closest('[data-filter]');
     if (filterBtn) {
       fileState.filter = filterBtn.dataset.filter;
       fileState.search = '';
       fileState.selected.clear();
+      store.setLastFolder('filebox', fileState.filter);
+      if (!['all', 'recent', 'trash'].includes(fileState.filter)) {
+        folderPathIds(fileState.filter).forEach((id) => fileState.expanded.add(id));
+      }
       render();
       return;
     }
@@ -914,7 +960,11 @@ function openFolderEditor(existing, parentId, onChange) {
     }
     await store.remove('folders', folder.id);
     fileState.folders = fileState.folders.filter((item) => item.id !== folder.id);
-    if (fileState.filter === folder.id) fileState.filter = 'all';
+    fileState.expanded.delete(folder.id);
+    if (fileState.filter === folder.id) {
+      fileState.filter = 'all';
+      store.setLastFolder('filebox', 'all');
+    }
     toast('Folder deleted.', { type: 'success' });
     handle.close();
     onChange?.();
@@ -930,6 +980,7 @@ function openFolderEditor(existing, parentId, onChange) {
           cipher: await folderCipher(name),
         });
         fileState.folders.push({ id: record.id, name, parentId: values.parentId || '' });
+        if (values.parentId) fileState.expanded.add(values.parentId);
         toast('Folder created.', { type: 'success' });
       } else {
         await store.save('folders', { id: folder.id, type: 'folder', scope: 'filebox', parentId: folder.parentId || '', cipher: await folderCipher(name) });

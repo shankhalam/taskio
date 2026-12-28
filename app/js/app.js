@@ -33,7 +33,7 @@ import { renderQr } from './modules/qr.js';
 import { renderMusic } from './modules/music.js';
 import { renderNewspaper } from './modules/newspaper.js';
 import {
-  startSync, completeOAuthFromUrl, consumeOAuthError, getSyncState, scheduleAutoSync,
+  startSync, completeOAuthFromUrl, consumeOAuthError, getSyncState, syncNow,
   onSyncStatus, SYNC_PROVIDERS,
 } from './core/sync.js';
 
@@ -119,12 +119,43 @@ let changeTimer = null;
 /* Boot                                                                        */
 /* -------------------------------------------------------------------------- */
 
+function restoreShellPreferences() {
+  document.body.classList.toggle('sidebar-collapsed', Boolean(store.setting('sidebarCollapsed')));
+  document.body.classList.toggle('compact', Boolean(store.setting('compactMode')));
+  document.body.classList.toggle('reduce-motion', Boolean(store.setting('reduceMotion')));
+}
+
+let sidebarTooltip = null;
+
+function showSidebarTooltip(anchor) {
+  if (!document.body.classList.contains('sidebar-collapsed')) return;
+  if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 900px)').matches) return;
+  const label = anchor?.dataset?.tooltip;
+  if (!label) return;
+  if (!sidebarTooltip) {
+    sidebarTooltip = document.createElement('div');
+    sidebarTooltip.className = 'sidebar-tooltip';
+    sidebarTooltip.setAttribute('role', 'tooltip');
+    document.body.append(sidebarTooltip);
+  }
+  const rect = anchor.getBoundingClientRect();
+  sidebarTooltip.textContent = label;
+  sidebarTooltip.hidden = false;
+  sidebarTooltip.style.left = `${Math.round(rect.right + 12)}px`;
+  sidebarTooltip.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+}
+
+function hideSidebarTooltip() {
+  if (sidebarTooltip) sidebarTooltip.hidden = true;
+}
+
 async function boot() {
   const splash = $('#boot-splash');
   const app = $('#app');
 
   try {
     await store.init();
+    restoreShellPreferences();
     initTheme();
     initSearch();
     initDropdowns();
@@ -161,8 +192,10 @@ async function boot() {
 
     if (oauthResult?.ok) {
       const label = SYNC_PROVIDERS[oauthResult.providerId]?.label || 'cloud provider';
-      toast(`${label} connected. Syncing your data…`, { type: 'success', duration: 4500 });
-      scheduleAutoSync(400);
+      toast(`${label} connected. Creating your Taskio folder and syncing your data…`, { type: 'success', duration: 4500 });
+      syncNow()
+        .then(() => toast(`Synced with ${label}. Your online Taskio folder is now the primary copy.`, { type: 'success', duration: 3500 }))
+        .catch(() => {});
     } else if (oauthResult) {
       const storedError = consumeOAuthError();
       toast(oauthResult.message || storedError || 'Cloud sign-in was not completed.', { type: 'error', duration: 7000 });
@@ -170,7 +203,15 @@ async function boot() {
       const oauthError = consumeOAuthError();
       if (oauthError) toast(oauthError, { type: 'error', duration: 7000 });
       const syncState = getSyncState();
-      if (syncState.mode === 'online' && syncState.connected) scheduleAutoSync(800);
+      if (syncState.mode === 'online' && syncState.connected) {
+        if (syncState.online) {
+          // Online Mode treats the cloud Taskio folder as primary; pull and
+          // merge as soon as the app starts.
+          syncNow().catch(() => {});
+        } else {
+          toast('You are offline. Taskio is using the local database; changes will sync when you reconnect.', { type: 'info', duration: 5000 });
+        }
+      }
     }
 
     setTimeout(maybeSendDailyNotification, 2500);
@@ -502,6 +543,22 @@ function wireShell() {
     if (event.target.closest('.nav-item')) document.body.classList.remove('nav-open');
   });
 
+  document.addEventListener('pointerover', (event) => {
+    const item = event.target.closest?.('.nav-item[data-tooltip]');
+    if (item) showSidebarTooltip(item);
+  });
+  document.addEventListener('pointerout', (event) => {
+    if (event.target.closest?.('.nav-item[data-tooltip]') && !event.relatedTarget?.closest?.('.nav-item[data-tooltip]')) hideSidebarTooltip();
+  });
+  document.addEventListener('focusin', (event) => {
+    const item = event.target.closest?.('.nav-item[data-tooltip]');
+    if (item) showSidebarTooltip(item);
+  });
+  document.addEventListener('focusout', (event) => {
+    if (event.target.closest?.('.nav-item[data-tooltip]')) hideSidebarTooltip();
+  });
+  window.addEventListener('scroll', hideSidebarTooltip, true);
+
   document.addEventListener('keydown', (event) => {
     const mod = event.ctrlKey || event.metaKey;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName || '') || event.target?.isContentEditable;
@@ -590,6 +647,7 @@ function scheduleStorageRefresh() {
 function toggleSidebar() {
   const collapsed = !document.body.classList.contains('sidebar-collapsed');
   document.body.classList.toggle('sidebar-collapsed', collapsed);
+  hideSidebarTooltip();
   store.saveSettings({ sidebarCollapsed: collapsed }, { silent: true }).catch(console.error);
   updateSidebarButtons();
 }
@@ -598,9 +656,9 @@ function updateSidebarButtons() {
   const collapsed = document.body.classList.contains('sidebar-collapsed');
   const sidebarButton = $('.sidebar-collapse');
   if (sidebarButton) {
-    sidebarButton.innerHTML = icon('chevrons-left', 18);
-    sidebarButton.setAttribute('aria-label', 'Collapse sidebar');
-    sidebarButton.title = 'Collapse sidebar (Ctrl+B)';
+    sidebarButton.innerHTML = icon(collapsed ? 'chevrons-right' : 'chevrons-left', 18);
+    sidebarButton.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    sidebarButton.title = `${collapsed ? 'Expand' : 'Collapse'} sidebar (Ctrl+B)`;
   }
   const desktopButton = $('#sidebar-toggle-desktop');
   if (desktopButton) {

@@ -218,6 +218,22 @@ const RENDERERS = {
   productivity: productivityWidget,
 };
 
+const HERO_STYLES = ['gradient', 'minimal', 'solid'];
+const CARD_STYLES = ['elevated', 'flat', 'outlined'];
+const DENSITIES = ['comfortable', 'cozy'];
+const WIDGET_SPANS = [4, 6, 8, 12];
+
+function normalizeChoice(value, list, fallback) {
+  return list.includes(value) ? value : fallback;
+}
+
+function widgetSpan(id) {
+  const spans = store.setting('dashboardSpans') || {};
+  const custom = Number(spans?.[id]);
+  if (WIDGET_SPANS.includes(custom)) return custom;
+  return WIDGETS[id]?.span || 4;
+}
+
 export async function renderDashboard(view, ctx) {
   const root = el('div', { class: 'view-inner' });
   view.append(root);
@@ -240,9 +256,20 @@ export async function renderDashboard(view, ctx) {
     const spent = sum(monthExpenses, (x) => x.amount);
     const upcoming = store.all('events').filter((ev) => ev.date >= today).length;
     const widgets = orderedWidgets();
+    const heroStyle = normalizeChoice(store.setting('dashboardHeroStyle'), HERO_STYLES, 'gradient');
+    const cardStyle = normalizeChoice(store.setting('dashboardCardStyle'), CARD_STYLES, 'elevated');
+    const density = normalizeChoice(store.setting('dashboardDensity'), DENSITIES, 'comfortable');
+    const showStats = store.setting('dashboardShowStats') !== false;
+    const showQuickLinks = store.setting('dashboardShowQuickLinks') !== false;
+
+    root.classList.toggle('dash-density-cozy', density === 'cozy');
+    root.classList.toggle('dash-density-comfortable', density !== 'cozy');
+    root.classList.toggle('dash-cards-flat', cardStyle === 'flat');
+    root.classList.toggle('dash-cards-outlined', cardStyle === 'outlined');
+    root.classList.toggle('dash-cards-elevated', cardStyle === 'elevated');
 
     root.innerHTML = `
-      <section class="hero">
+      <section class="hero hero-${heroStyle}">
         <div class="hero-text">
           <div class="hero-eyebrow">${icon('sparkles', 13)} Your private workspace</div>
           <h1>${greeting()}, ${escapeHtml(store.setting('userName') || 'there')}.</h1>
@@ -265,40 +292,45 @@ export async function renderDashboard(view, ctx) {
         </div>
       </section>
 
-      <div class="stat-grid dash-stats">
-        <div class="card stat">
-          <div class="stat-top"><span class="stat-label">Tasks due</span><span class="stat-icon">${icon('todos', 17)}</span></div>
-          <div class="stat-value">${dueToday}</div>
-          <div class="stat-meta">${openTasks.length} open in total</div>
-        </div>
-        <div class="card stat">
-          <div class="stat-top"><span class="stat-label">Overdue actions</span><span class="stat-icon red">${icon('actions', 17)}</span></div>
-          <div class="stat-value">${overdueActions}</div>
-          <div class="stat-meta">${overdueActions ? 'Needs your attention' : 'All commitments on track'}</div>
-        </div>
-        <div class="card stat">
-          <div class="stat-top"><span class="stat-label">Spent this month</span><span class="stat-icon amber">${icon('wallet', 17)}</span></div>
-          <div class="stat-value">${fmtMoney(spent)}</div>
-          <div class="stat-meta">${monthExpenses.length} transactions</div>
-        </div>
-      </div>
-
-      <section class="card" style="margin-top:16px">
-        <div class="card-head"><h3>Quick access</h3><span class="tiny subtle">Your main workspace</span></div>
-        <div class="card-body">
-          <div class="quick-grid">
-            ${QUICK_LINKS.map(([route, label, sub]) => `<a class="quick-tile" href="#/${route}">
-              <span class="qt-icon">${icon(MODULE_ICONS[route], 17)}</span>
-              <strong>${escapeHtml(label)}</strong><span>${escapeHtml(sub)}</span>
-            </a>`).join('')}
+      ${showStats ? `
+        <div class="stat-grid dash-stats">
+          <div class="card stat">
+            <div class="stat-top"><span class="stat-label">Tasks due</span><span class="stat-icon">${icon('todos', 17)}</span></div>
+            <div class="stat-value">${dueToday}</div>
+            <div class="stat-meta">${openTasks.length} open in total</div>
+          </div>
+          <div class="card stat">
+            <div class="stat-top"><span class="stat-label">Overdue actions</span><span class="stat-icon red">${icon('actions', 17)}</span></div>
+            <div class="stat-value">${overdueActions}</div>
+            <div class="stat-meta">${overdueActions ? 'Needs your attention' : 'All commitments on track'}</div>
+          </div>
+          <div class="card stat">
+            <div class="stat-top"><span class="stat-label">Spent this month</span><span class="stat-icon amber">${icon('wallet', 17)}</span></div>
+            <div class="stat-value">${fmtMoney(spent)}</div>
+            <div class="stat-meta">${monthExpenses.length} transactions</div>
           </div>
         </div>
-      </section>
+      ` : ''}
+
+      ${showQuickLinks ? `
+        <section class="card" style="margin-top:16px">
+          <div class="card-head"><h3>Quick access</h3><span class="tiny subtle">Your main workspace</span></div>
+          <div class="card-body">
+            <div class="quick-grid">
+              ${QUICK_LINKS.map(([route, label, sub]) => `<a class="quick-tile" href="#/${route}">
+                <span class="qt-icon">${icon(MODULE_ICONS[route], 17)}</span>
+                <strong>${escapeHtml(label)}</strong><span>${escapeHtml(sub)}</span>
+              </a>`).join('')}
+            </div>
+          </div>
+        </section>
+      ` : ''}
 
       <div class="dash-grid" id="dash-widgets">
         ${widgets.map((id) => {
           const meta = WIDGETS[id];
-          return `<section class="dash-widget span-${meta.span}" data-widget="${id}">
+          const span = widgetSpan(id);
+          return `<section class="dash-widget span-${span}" data-widget="${id}">
             <div class="card">
               <div class="card-head">
                 <h3 class="row" style="gap:6px">${icon(meta.icon, 15)} ${escapeHtml(meta.title)}</h3>
@@ -391,27 +423,97 @@ function openCustomize(root, rerender) {
   const order = (store.setting('dashboardOrder') || []).filter((id) => WIDGETS[id]);
   Object.keys(WIDGETS).forEach((id) => { if (!order.includes(id)) order.push(id); });
   const hidden = new Set(store.setting('dashboardHidden') || []);
+  const heroStyle = normalizeChoice(store.setting('dashboardHeroStyle'), HERO_STYLES, 'gradient');
+  const cardStyle = normalizeChoice(store.setting('dashboardCardStyle'), CARD_STYLES, 'elevated');
+  const density = normalizeChoice(store.setting('dashboardDensity'), DENSITIES, 'comfortable');
+  const showStats = store.setting('dashboardShowStats') !== false;
+  const showQuickLinks = store.setting('dashboardShowQuickLinks') !== false;
+  const spanOptions = [
+    [4, 'One third'],
+    [6, 'Half width'],
+    [8, 'Two thirds'],
+    [12, 'Full width'],
+  ];
 
   const handle = openModal({
     title: 'Customise dashboard',
-    subtitle: 'Show, hide and reorder widgets. You can also drag widgets directly on the dashboard.',
-    body: `<div class="widget-toggle-list">
-      ${order.map((id) => {
-        const meta = WIDGETS[id];
-        return `<div class="row" data-widget-row="${id}" style="padding:7px 4px;border-bottom:1px solid var(--border)">
-          <span class="widget-handle">${icon('grip-vertical', 15)}</span>
-          <span style="width:22px;color:var(--text-3)">${icon(meta.icon, 15)}</span>
-          <span class="small strong" style="flex:1">${escapeHtml(meta.title)}</span>
-          <button class="icon-btn sm" data-move="up" aria-label="Move up">${icon('chevron-up', 14)}</button>
-          <button class="icon-btn sm" data-move="down" aria-label="Move down">${icon('chevron-down', 14)}</button>
-          <label class="switch"><input type="checkbox" data-visible ${hidden.has(id) ? '' : 'checked'} /><span class="track"></span></label>
-        </div>`;
-      }).join('')}
+    subtitle: 'Change the dashboard look, choose what appears and rearrange your widgets.',
+    size: 'lg',
+    body: `<div class="stack">
+      <section class="stack-sm">
+        <h3 class="small strong">Appearance</h3>
+        <div class="form-grid">
+          <div class="field">
+            <label for="dash-hero-style">Hero banner style</label>
+            <select class="select" id="dash-hero-style">
+              <option value="gradient" ${heroStyle === 'gradient' ? 'selected' : ''}>Gradient</option>
+              <option value="minimal" ${heroStyle === 'minimal' ? 'selected' : ''}>Minimal</option>
+              <option value="solid" ${heroStyle === 'solid' ? 'selected' : ''}>Solid accent</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="dash-card-style">Widget card style</label>
+            <select class="select" id="dash-card-style">
+              <option value="elevated" ${cardStyle === 'elevated' ? 'selected' : ''}>Elevated</option>
+              <option value="flat" ${cardStyle === 'flat' ? 'selected' : ''}>Flat</option>
+              <option value="outlined" ${cardStyle === 'outlined' ? 'selected' : ''}>Outlined</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="dash-density">Spacing density</label>
+            <select class="select" id="dash-density">
+              <option value="comfortable" ${density === 'comfortable' ? 'selected' : ''}>Comfortable</option>
+              <option value="cozy" ${density === 'cozy' ? 'selected' : ''}>Cozy &amp; compact</option>
+            </select>
+          </div>
+        </div>
+        <div class="row" style="gap:16px;flex-wrap:wrap">
+          <label class="row" style="gap:7px"><input type="checkbox" id="dash-show-stats" ${showStats ? 'checked' : ''} /><span class="small">Show summary stats</span></label>
+          <label class="row" style="gap:7px"><input type="checkbox" id="dash-show-quick" ${showQuickLinks ? 'checked' : ''} /><span class="small">Show quick access links</span></label>
+        </div>
+      </section>
+
+      <section class="stack-sm">
+        <h3 class="small strong">Widgets &amp; layout</h3>
+        <p class="tiny subtle">Move widgets up or down, change their width and choose which ones are visible. You can also drag widgets directly on the dashboard.</p>
+        <div class="widget-toggle-list">
+          ${order.map((id) => {
+            const meta = WIDGETS[id];
+            const currentSpan = widgetSpan(id);
+            return `<div class="widget-custom-row" data-widget-row="${id}">
+              <span class="widget-handle">${icon('grip-vertical', 15)}</span>
+              <span class="widget-custom-icon">${icon(meta.icon, 15)}</span>
+              <span class="small strong widget-custom-name">${escapeHtml(meta.title)}</span>
+              <select class="select widget-span-select" data-span aria-label="Width for ${escapeHtml(meta.title)}">
+                ${spanOptions.map(([value, label]) => `<option value="${value}" ${currentSpan === value ? 'selected' : ''}>${label}</option>`).join('')}
+              </select>
+              <button class="icon-btn sm" data-move="up" aria-label="Move up" title="Move up">${icon('chevron-up', 14)}</button>
+              <button class="icon-btn sm" data-move="down" aria-label="Move down" title="Move down">${icon('chevron-down', 14)}</button>
+              <label class="switch" title="Show widget"><input type="checkbox" data-visible ${hidden.has(id) ? '' : 'checked'} /><span class="track"></span></label>
+            </div>`;
+          }).join('')}
+        </div>
+      </section>
     </div>`,
-    footer: '<button class="btn" data-close>Cancel</button><button class="btn btn-primary" data-save>Save layout</button>',
+    footer: '<button class="btn" data-reset>Reset defaults</button><span class="push"></span><button class="btn" data-close>Cancel</button><button class="btn btn-primary" data-save>Save layout</button>',
   });
 
   handle.footer.querySelector('[data-close]').addEventListener('click', handle.close);
+  handle.footer.querySelector('[data-reset]').addEventListener('click', async () => {
+    await store.saveSettings({
+      dashboardOrder: ['tasks', 'events', 'actions', 'finance', 'notes', 'bookmarks', 'files', 'productivity'],
+      dashboardHidden: ['actions', 'finance', 'notes', 'bookmarks', 'files', 'productivity'],
+      dashboardHeroStyle: 'gradient',
+      dashboardCardStyle: 'elevated',
+      dashboardDensity: 'comfortable',
+      dashboardShowStats: true,
+      dashboardShowQuickLinks: true,
+      dashboardSpans: {},
+    });
+    handle.close();
+    toast('Dashboard reset to defaults.', { type: 'success' });
+    rerender();
+  });
   handle.body.addEventListener('click', (event) => {
     const row = event.target.closest('[data-widget-row]');
     if (!row) return;
@@ -427,7 +529,21 @@ function openCustomize(root, rerender) {
     const rows = $$('[data-widget-row]', handle.body);
     const newOrder = rows.map((row) => row.dataset.widgetRow);
     const newHidden = rows.filter((row) => !row.querySelector('[data-visible]').checked).map((row) => row.dataset.widgetRow);
-    await store.saveSettings({ dashboardOrder: newOrder, dashboardHidden: newHidden });
+    const spans = {};
+    rows.forEach((row) => {
+      const value = Number(row.querySelector('[data-span]')?.value);
+      if (WIDGET_SPANS.includes(value)) spans[row.dataset.widgetRow] = value;
+    });
+    await store.saveSettings({
+      dashboardOrder: newOrder,
+      dashboardHidden: newHidden,
+      dashboardHeroStyle: handle.body.querySelector('#dash-hero-style')?.value || 'gradient',
+      dashboardCardStyle: handle.body.querySelector('#dash-card-style')?.value || 'elevated',
+      dashboardDensity: handle.body.querySelector('#dash-density')?.value || 'comfortable',
+      dashboardShowStats: Boolean(handle.body.querySelector('#dash-show-stats')?.checked),
+      dashboardShowQuickLinks: Boolean(handle.body.querySelector('#dash-show-quick')?.checked),
+      dashboardSpans: spans,
+    });
     handle.close();
     toast('Dashboard layout saved.', { type: 'success' });
     rerender();

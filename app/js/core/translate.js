@@ -3,12 +3,15 @@
    Optional translation for notes.
 
    Nothing is sent anywhere unless the user explicitly asks to translate.
-   Two real providers are supported, with no placeholders or fake results:
+   Real providers are supported, with no placeholders or fake results:
      1. The browser's built-in Translator API (when the browser exposes it).
      2. A LibreTranslate-compatible endpoint configured by the user in
         Settings (for example a self-hosted LibreTranslate server).
+     3. Google Translate, either translated inside the note through the
+        public Google Translate web endpoint or opened in a new tab.
 
-   If neither is available, a clear explanatory error is returned.
+   If no automatic provider is available, a clear explanatory error is returned
+   and Google Translate can still be opened in a new tab.
    ========================================================================== */
 
 export const TRANSLATE_LANGUAGES = [
@@ -101,6 +104,80 @@ async function translateWithEndpoint(text, { source, target, endpoint, apiKey })
   return translated;
 }
 
+
+export const GOOGLE_TRANSLATE_WEB = 'https://translate.google.com/';
+export const GOOGLE_TRANSLATE_API = 'https://translate.googleapis.com/translate_a/single';
+export const GOOGLE_TRANSLATE_TEXT_LIMIT = 5000;
+
+/**
+ * Build a Google Translate web URL for the given text and language pair.
+ * Very long passages are truncated to keep the URL within browser limits;
+ * the translate dialog also offers in-note translation for long notes.
+ */
+export function googleTranslateUrl(text, { source = 'auto', target = 'en' } = {}) {
+  const params = new URLSearchParams();
+  params.set('sl', source && source !== 'auto' ? source : 'auto');
+  params.set('tl', target || 'en');
+  const trimmed = String(text ?? '');
+  if (trimmed.trim()) params.set('text', trimmed.slice(0, GOOGLE_TRANSLATE_TEXT_LIMIT));
+  params.set('op', 'translate');
+  return `${GOOGLE_TRANSLATE_WEB}?${params.toString()}`;
+}
+
+function chunkText(text, limit = 3500) {
+  const input = String(text ?? '');
+  if (input.length <= limit) return [input];
+  const chunks = [];
+  let rest = input;
+  while (rest.length > limit) {
+    let cut = rest.lastIndexOf('\n', limit);
+    if (cut < limit * 0.5) cut = rest.lastIndexOf('. ', limit);
+    if (cut < limit * 0.5) cut = rest.lastIndexOf(' ', limit);
+    if (cut < limit * 0.5) cut = limit;
+    const end = cut >= limit ? cut : cut + (rest[cut] === '.' ? 1 : 0);
+    chunks.push(rest.slice(0, Math.max(1, end)));
+    rest = rest.slice(Math.max(1, end));
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+async function translateChunkWithGoogle(text, { source, target }) {
+  const base = source && source !== 'auto' ? source : 'auto';
+  const params = new URLSearchParams({
+    client: 'gtx',
+    sl: base,
+    tl: target,
+    dt: 't',
+    q: text,
+  });
+  const response = await fetch(`${GOOGLE_TRANSLATE_API}?${params.toString()}`, {
+    headers: { Accept: 'application/json' },
+  });
+  let payload = null;
+  try { payload = await response.json(); } catch { /* handled below */ }
+  if (!response.ok) {
+    const detail = payload?.error?.message || payload?.error || `HTTP ${response.status}`;
+    throw new Error(`Google Translate could not translate the text (${detail}). You can still open Google Translate in a new tab.`);
+  }
+  const translated = Array.isArray(payload?.[0])
+    ? payload[0].map((chunk) => (Array.isArray(chunk) ? chunk[0] || '' : '')).join('')
+    : '';
+  if (!translated) {
+    throw new Error('Google Translate returned an unexpected response. You can still open Google Translate in a new tab.');
+  }
+  return translated;
+}
+
+async function translateWithGoogle(text, { source, target }) {
+  const chunks = chunkText(text);
+  const pieces = [];
+  for (const chunk of chunks) {
+    pieces.push(await translateChunkWithGoogle(chunk, { source, target }));
+  }
+  return pieces.join('');
+}
+
 /**
  * Translate plain text. Uses the browser Translator API when available,
  * otherwise the configured LibreTranslate-compatible endpoint.
@@ -115,9 +192,15 @@ export async function translateText(text, options = {}) {
   if (input.length > 12000) throw new Error('This text is longer than 12,000 characters. Select a shorter passage to translate.');
 
   const endpoint = cleanEndpoint(options.endpoint);
+  const provider = options.provider || 'auto';
+
+  if (provider === 'google') {
+    return { text: await translateWithGoogle(input, { source: options.source, target }), provider: 'google' };
+  }
+
   const errors = [];
 
-  if (hasBrowserTranslator() && !options.preferEndpoint) {
+  if ((provider === 'browser' || provider === 'auto') && hasBrowserTranslator() && !options.preferEndpoint) {
     try {
       return { text: await translateWithBrowser(input, { source: options.source, target }), provider: 'browser' };
     } catch (error) {
@@ -125,7 +208,7 @@ export async function translateText(text, options = {}) {
       if (!endpoint) throw error;
     }
   }
-  if (endpoint) {
+  if (endpoint && (provider === 'endpoint' || provider === 'auto')) {
     try {
       return {
         text: await translateWithEndpoint(input, {
@@ -142,7 +225,7 @@ export async function translateText(text, options = {}) {
     // Already attempted above; surface the original error.
     throw new Error(errors[0] || 'Translation is not available right now.');
   }
-  throw new Error('Translation is optional and needs a provider. Use a browser with the built-in Translator API or set a LibreTranslate-compatible endpoint in Settings → News & translation.');
+  throw new Error('Translation is optional and needs a provider. Use a browser with the built-in Translator API, choose Google Translate in the translate dialog, or set a LibreTranslate-compatible endpoint in Settings → News & translation.');
 }
 
 /** Convert plain translated text to safe paragraph HTML for insertion into a note. */

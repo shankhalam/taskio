@@ -7,7 +7,7 @@ Taskio is offline-first. **Offline Mode is the default** and makes no sync reque
 | Mode | Behaviour |
 | --- | --- |
 | **Offline Mode** (default) | No provider is contacted. Local data is unchanged. Pending changes and tombstones are still tracked so a later sync can merge them. |
-| **Online Mode** | With a connected provider, local changes are queued and auto-synced (when auto-sync is on and the browser is online). Manual **Sync now** is always available. |
+| **Online Mode** | The provider's private `Taskio/taskio-sync.json` copy is primary. With a connected provider, local changes are queued and auto-synced (when auto-sync is on and the browser is online); manual **Sync now** is always available. While offline, Taskio automatically falls back to the local database and syncs queued changes on reconnect. |
 
 - Switching to Offline Mode or disconnecting **never deletes local data**.
 - Disconnecting clears that provider's token and client secret from `localStorage`, turns Online Mode off, and keeps pending changes queued.
@@ -18,18 +18,19 @@ Taskio is offline-first. **Offline Mode is the default** and makes no sync reque
 
 | Provider | Scope | Where the snapshot is stored | What you need |
 | --- | --- | --- | --- |
-| **Google Drive** | `https://www.googleapis.com/auth/drive.appdata` | Hidden `appDataFolder` as `taskio-sync.json` | OAuth 2.0 Web application client ID **and client secret**; enable the Google Drive API; add the app URL as an authorised redirect URI. |
-| **Microsoft OneDrive** | `offline_access Files.ReadWrite.AppFolder` | App folder (`special/approot`) as `taskio-sync.json` | Entra app registration with a **Single-page application (SPA)** redirect URI and the Application (client) ID. No client secret. |
-| **Dropbox** | `files.content.read files.content.write` | App folder as `/taskio-sync.json` | Dropbox app with **App folder** access (configured in the Dropbox app console) and the App key. No app secret (PKCE). |
+| **Google Drive** | `https://www.googleapis.com/auth/drive.appdata` | `Taskio/taskio-sync.json` inside the hidden `appDataFolder` | OAuth 2.0 Web application client ID **and client secret**; enable the Google Drive API; add the app URL as an authorised redirect URI. |
+| **Microsoft OneDrive** | `offline_access Files.ReadWrite.AppFolder` | `/Taskio/taskio-sync.json` inside the app folder (`special/approot`) | Entra app registration with a **Single-page application (SPA)** redirect URI and the Application (client) ID. No client secret. |
+| **Dropbox** | `files.content.read files.content.write` | `/Taskio/taskio-sync.json` inside the app folder | Dropbox app with **App folder** access (configured in the Dropbox app console) and the App key. No app secret (PKCE). |
+
+Each adapter automatically creates the dedicated `Taskio` folder in its private app area on first sync. Snapshots created by older builds at the app-folder root (`taskio-sync.json` / `/taskio-sync.json`) are still read once and migrated into `Taskio/` on the next push.
 
 The redirect URI shown in Settings defaults to the current app URL without hash/query (for example `https://user.github.io/taskio/app/`). It must exactly match the redirect URI registered with the provider.
 
 ### Connecting
 
 1. Open **Settings → Cloud sync**.
-2. Pick a provider card and paste your own OAuth client ID (and client secret for Google Drive).
-3. Confirm the redirect URI, then choose **Save & connect**. You are redirected to the provider to authorise access.
-4. On return, Taskio completes the PKCE token exchange, stores the token/secret in `localStorage`, enables Online Mode and schedules a sync. Errors are shown as a toast and in Settings.
+2. Click a provider card. If no credentials are saved yet, a compact setup dialog asks for your own OAuth client ID (and client secret for Google Drive) plus the redirect URI; otherwise Taskio goes straight to provider sign-in.
+3. Sign in and authorise access. On return, Taskio completes the PKCE token exchange, stores the token/secret in `localStorage`, enables Online Mode and immediately creates the dedicated `Taskio/` folder, pushes/pulls the snapshot and merges it. Errors are shown as a toast and in Settings.
 
 If you revoke access in the provider's console, disconnect and reconnect in Taskio.
 
@@ -102,4 +103,4 @@ Each sync performs: flush tombstones → ensure a valid access token (refreshing
 
 ## Disabling or removing sync
 
-Open **Settings → Cloud sync → Offline** to stop network sync while keeping local data and pending changes. **Disconnect** additionally removes the provider's token and client secret and turns Offline Mode on. No local records are removed by either action. To delete provider-side data, remove `taskio-sync.json` from the app folder in your provider's console.
+Open **Settings → Cloud sync → Offline** to stop network sync while keeping local data and pending changes. **Disconnect** additionally removes the provider's token and client secret and turns Offline Mode on. No local records are removed by either action. To delete provider-side data, remove `Taskio/taskio-sync.json` (or the `Taskio` folder) from the app folder in your provider's console.

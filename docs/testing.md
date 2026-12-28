@@ -28,9 +28,10 @@ Tests use a reduced PBKDF2 iteration count for speed. Production vaults use 310,
 
 - QR encoder (versions/ECC/masks, SVG output, validation)
 - Barcode encoders (Code 128, Code 39, EAN-13, EAN-8, UPC-A, check digits, validation)
-- News feed URL building, proxy fallback, canonical URLs, dedupe and sorting
-- Cloud sync snapshot merge: newest vs keep-both, tombstones and no duplicates
-- Translate provider selection and explanatory errors when unavailable
+- News feed URL building, custom RSS feed validation/proxy fallback/cache separation, canonical URLs, dedupe and sorting
+- Cloud sync snapshot merge: newest vs keep-both, tombstones, no duplicates, dedicated `Taskio/` folder metadata and Online Mode local fallback
+- Translate provider selection (browser, LibreTranslate endpoint and Google Translate), Google Translate URL generation and explanatory errors when unavailable
+- Per-module last-opened folder helpers and notes sanitizer colour/highlight/separator rules
 - Utility Prints template coverage (removed HR/People, required practical templates, unique ids)
 
 ### `tests/smoke.test.mjs`
@@ -41,8 +42,8 @@ The smoke test:
 2. Boots it in jsdom with a fake IndexedDB, Web Crypto, clipboard and notification stubs.
 3. Asserts the shell, navigation (15 modules), `window.Taskio.version === '2.0.1'` and first-run seed data exist.
 4. Visits every module: dashboard, actions, to-dos, Kanban, notes, bookmarks, calendar, newspaper, music, qr, expenses, passwords, FileBox, prints and settings, and checks the removed planner route falls back safely.
-5. Visits every Settings section including News & translation and Cloud sync.
-6. Exercises Notes advanced toolbar/translate modal, QR/barcode rendering, Utility Prints template switching and calendar previews, and Dashboard notes overflow hooks.
+5. Visits every Settings section including News & translation, Cloud sync and Support Taskio.
+6. Exercises custom RSS sources and source switching, Dashboard customisation save/reset, Notes advanced toolbar/table/separator/Google Translate/attachment viewer/last-folder restore, QR/barcode rendering, Utility Prints template switching and calendar previews, sync provider setup, Buy Me a Coffee and sidebar collapse persistence/tooltips.
 7. Fails on any uncaught error or unhandled rejection.
 
 ### `tests/site.test.mjs`
@@ -68,7 +69,7 @@ Serve the app with `python3 -m http.server 8080` and open `http://localhost:8080
 - [ ] Quick add opens the correct create dialog for each item type.
 - [ ] Notification centre shows due items, budget alerts and the backup reminder.
 - [ ] Profile menu opens Settings sections, switches theme and locks vaults.
-- [ ] `Ctrl/⌘ + B` collapses the sidebar; the state survives reload.
+- [ ] `Ctrl/⌘ + B` collapses the sidebar; the state survives reload and hovering a collapsed icon shows its tool name.
 - [ ] `Ctrl/⌘ + J` cycles light → dark → system.
 - [ ] Mobile width: sidebar becomes an overlay, topbar stays usable.
 - [ ] Empty, loading and error states appear where expected.
@@ -102,11 +103,12 @@ Serve the app with `python3 -m http.server 8080` and open `http://localhost:8080
 
 - [ ] Create a note, edit the title and body, and wait for “Saved”.
 - [ ] Reload and confirm the note persisted.
-- [ ] Bold/italic/underline/list/quote/code/table commands work.
-- [ ] Heading, alignment, indent/outdent, line spacing, highlight, clear formatting and undo/redo work.
-- [ ] Translate opens on selection and whole-note; provider availability/error messaging is clear; inserting/replacing produces safe sanitized HTML.
+- [ ] Bold/italic/underline/list/quote/code/table/separator commands work; tables insert real table markup, not literal `False`.
+- [ ] Heading, alignment, indent/outdent, line spacing, font colour, highlight colour, clear formatting and undo/redo work.
+- [ ] Attachments can be viewed in-app (image, PDF, text, audio, video) and downloaded.
+- [ ] Translate opens on selection and whole-note; Auto, Google Translate inside the note and Open Google Translate all work; provider availability/error messaging is clear; inserting/replacing produces safe sanitized HTML.
 - [ ] Existing V1 notes open unchanged after upgrade; saving adds `formatVersion: 2`.
-- [ ] Folders, tags, pinning and colour persist.
+- [ ] Folders, tags, pinning and colour persist; reopening Notes restores the last used folder instead of showing all folders.
 - [ ] Export Markdown, TXT, HTML and PDF/print.
 - [ ] Switching notes flushes pending autosave.
 
@@ -183,12 +185,14 @@ Serve the app with `python3 -m http.server 8080` and open `http://localhost:8080
 - [ ] Storage breakdown counts every collection.
 - [ ] Request persistent storage reports the browser result.
 - [ ] Clear activity log and reset all data require confirmation.
-- [ ] Shortcut list and privacy details open.
+- [ ] Shortcut list, Support Taskio (Buy Me a Coffee link opens externally) and privacy details work.
 
 ### Newspaper, Music, QR
 
 - [ ] The removed `#/planner` route falls back to Dashboard and no sidebar/search entry exists for Calendar & Task Planner.
 - [ ] Newspaper country/language changes from Settings and language selector refresh headlines; grid/cards/list switch; loading, empty, cached offline and error/retry states; dedupe headlines.
+- [ ] Add a custom RSS feed URL, switch to it from the source selector, delete it, and confirm it has a separate offline cache.
+- [ ] Dashboard customiser saves hero/card/density/widget order/width/visibility choices and Reset defaults restores them.
 - [ ] Clicking an article card, headline, thumbnail or Read article opens the in-app reader at 3/4 window size filled by the article heading and extracted body text, with a close button, Escape/backdrop close, and an Open original fallback; no full publisher site, iframe or webview is embedded. Desktop resolves Google News redirects and fetches article HTML through the main-process bridge; blocked publishers show the clean summary fallback.
 - [ ] Music Player plays/stops radio, handles unavailable streams with a clear error, supports volume and track info; YouTube tab embeds the official privacy-enhanced player where network allows, resolves error 153 in desktop builds, keeps the player mounted in a 2×2 transparent hidden area inside the compact white Taskio Ads panel, and continues playing audio while the video is invisible.
 - [ ] QR generation updates live for text/Wi-Fi/contact presets; QR and barcode formats validate input; colours/sizes apply; PNG/SVG downloads work; scan-test on a phone.
@@ -197,8 +201,10 @@ Serve the app with `python3 -m http.server 8080` and open `http://localhost:8080
 ### Cloud sync (optional; requires OAuth app credentials)
 
 - [ ] Default mode is Offline; Settings → Cloud sync shows provider not connected and no sync requests are made.
-- [ ] Entering invalid/missing OAuth config shows clear validation; redirect URI is displayed.
+- [ ] Clicking a provider opens the setup dialog when credentials are missing, or starts sign-in directly when saved; invalid/missing credentials show clear validation and the redirect URI is displayed.
 - [ ] Google Drive / OneDrive / Dropbox OAuth PKCE flow completes and returns to Settings → Cloud sync with a success toast.
+- [ ] The dedicated `Taskio/taskio-sync.json` folder/file is created automatically on first sync; legacy root snapshots are migrated once.
+- [ ] In Online Mode, going offline falls back to the local database with a clear notice and syncs queued changes on reconnect.
 - [ ] Manual sync pushes/pulls snapshot; second device merges without duplicates; deletions propagate via tombstones.
 - [ ] Offline changes show pending count and auto-sync on reconnect; conflict strategy `newest` and `keep-both` behave as described.
 - [ ] Switching to Offline Mode or disconnecting never deletes local data; tokens removed from localStorage on disconnect.

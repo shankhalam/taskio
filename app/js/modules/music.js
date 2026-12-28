@@ -140,47 +140,6 @@ export async function renderMusic(view) {
     </div>
 
     <div class="music-layout">
-      <aside class="card music-side">
-        <div data-music-panel="radio">
-          <div class="card-head"><h3>Radio stations</h3><span class="tiny subtle">${stations().length} saved</span></div>
-          <div class="card-body stack-sm">
-            <div class="field" style="margin:0">
-              <label for="radio-search">Search stations</label>
-              <div class="input-group">
-                <span class="ig-icon">${icon('search', 14)}</span>
-                <input class="input" id="radio-search" type="search" placeholder="Jazz, news, classical…" autocomplete="off" />
-              </div>
-              <span class="hint">Searches the public Radio Browser directory while online.</span>
-            </div>
-            <div id="radio-search-results"></div>
-            <div id="station-list" class="music-list"></div>
-            <details class="music-add">
-              <summary>${icon('plus', 14)} Add a stream URL</summary>
-              <div class="stack-sm" style="margin-top:10px">
-                <div class="field"><label for="custom-station-name">Station name</label><input class="input" id="custom-station-name" placeholder="My station" maxlength="60" /></div>
-                <div class="field"><label for="custom-station-url">Stream URL</label><input class="input" id="custom-station-url" type="url" placeholder="https://…" autocomplete="off" /></div>
-                <button class="btn btn-sm btn-primary" data-action="add-station">${icon('plus', 14)} Add station</button>
-              </div>
-            </details>
-          </div>
-        </div>
-
-        <div data-music-panel="youtube" hidden>
-          <div class="card-head"><h3>YouTube playlist</h3><span class="tiny subtle">${state.ytPlaylist.length} video${state.ytPlaylist.length === 1 ? '' : 's'}</span></div>
-          <div class="card-body stack-sm">
-            <div class="field" style="margin:0">
-              <label for="yt-url">YouTube link or video ID</label>
-              <div class="row" style="gap:6px">
-                <input class="input" id="yt-url" placeholder="https://youtu.be/…" autocomplete="off" style="min-width:0" />
-                <button class="btn btn-sm btn-primary" data-action="add-yt">${icon('plus', 14)} Add</button>
-              </div>
-              <span class="hint">Playback uses the official YouTube embed; videos must be public or embeddable.</span>
-            </div>
-            <div id="yt-list" class="music-list"></div>
-          </div>
-        </div>
-      </aside>
-
       <section class="card music-player-card">
         <div data-music-panel="radio">
           <div class="music-art" id="radio-art">${icon('radio', 52)}</div>
@@ -244,6 +203,49 @@ export async function renderMusic(view) {
           <p class="hint music-note">${icon('info', 13)} Audio plays through YouTube’s official embedded player while the video stays mounted in a tiny hidden area and a compact Taskio Ads panel is shown. Taskio does not extract, download or store YouTube audio.</p>
         </div>
       </section>
+
+      <section class="music-library">
+        <div class="card music-library-card" data-music-panel="radio">
+          <div class="card-head"><h3>Radio stations</h3><span class="tiny subtle">${stations().length} saved</span></div>
+          <div class="card-body stack-sm">
+            <div class="music-library-tools">
+              <div class="field" style="margin:0">
+                <label for="radio-search">Search stations</label>
+                <div class="input-group">
+                  <span class="ig-icon">${icon('search', 14)}</span>
+                  <input class="input" id="radio-search" type="search" placeholder="Jazz, news, classical…" autocomplete="off" />
+                </div>
+                <span class="hint">Searches the public Radio Browser directory while online.</span>
+              </div>
+              <details class="music-add">
+                <summary>${icon('plus', 14)} Add a stream URL</summary>
+                <div class="stack-sm" style="margin-top:10px">
+                  <div class="field"><label for="custom-station-name">Station name</label><input class="input" id="custom-station-name" placeholder="My station" maxlength="60" /></div>
+                  <div class="field"><label for="custom-station-url">Stream URL</label><input class="input" id="custom-station-url" type="url" placeholder="https://…" autocomplete="off" /></div>
+                  <button class="btn btn-sm btn-primary" data-action="add-station">${icon('plus', 14)} Add station</button>
+                </div>
+              </details>
+            </div>
+            <div id="radio-search-results" class="music-card-grid"></div>
+            <div id="station-list" class="music-card-grid"></div>
+          </div>
+        </div>
+
+        <div class="card music-library-card" data-music-panel="youtube" hidden>
+          <div class="card-head"><h3>YouTube videos</h3><span class="tiny subtle">${state.ytPlaylist.length} video${state.ytPlaylist.length === 1 ? '' : 's'}</span></div>
+          <div class="card-body stack-sm">
+            <div class="field" style="margin:0">
+              <label for="yt-url">YouTube link or video ID</label>
+              <div class="row" style="gap:6px">
+                <input class="input" id="yt-url" placeholder="https://youtu.be/…" autocomplete="off" style="min-width:0" />
+                <button class="btn btn-sm btn-primary" data-action="add-yt">${icon('plus', 14)} Add</button>
+              </div>
+              <span class="hint">Playback uses the official YouTube embed; videos must be public or embeddable.</span>
+            </div>
+            <div id="yt-list" class="music-card-grid"></div>
+          </div>
+        </div>
+      </section>
     </div>`;
 
   const $id = (id) => root.querySelector(`#${id}`);
@@ -261,14 +263,13 @@ export async function renderMusic(view) {
     const list = stations();
     if (!stationListEl) return;
     stationListEl.innerHTML = list.map((station, index) => {
-      const item = `<button class="music-item ${index === state.radioIndex ? 'is-active' : ''}" data-station-index="${index}">
-        <span class="music-item-icon">${icon('radio', 15)}</span>
-        <span class="music-item-text"><strong>${escapeHtml(station.name)}</strong><span>${escapeHtml([station.genre, station.country].filter(Boolean).join(' · ') || 'Stream')}</span></span>
-      </button>`;
-      if (!station.custom) return item;
-      return `<div class="music-item-wrap">
-        ${item}
-        <button class="icon-btn sm" data-remove-station="${escapeHtml(station.id)}" aria-label="Remove ${escapeHtml(station.name)}" title="Remove">${icon('x', 12)}</button>
+      const active = index === state.radioIndex;
+      return `<div class="music-card ${active ? 'is-active' : ''}">
+        <button class="music-card-btn ${active ? 'is-active' : ''}" data-station-index="${index}" aria-pressed="${active}">
+          <span class="music-card-icon">${icon(active ? 'volume-2' : 'radio', 18)}</span>
+          <span class="music-card-text"><strong>${escapeHtml(station.name)}</strong><span>${escapeHtml([station.genre, station.country].filter(Boolean).join(' · ') || 'Stream')}</span></span>
+        </button>
+        ${station.custom ? `<button class="icon-btn sm music-card-remove" data-remove-station="${escapeHtml(station.id)}" aria-label="Remove ${escapeHtml(station.name)}" title="Remove">${icon('x', 12)}</button>` : ''}
       </div>`;
     }).join('');
     const count = root.querySelector('[data-music-panel="radio"] .card-head .tiny');
@@ -285,10 +286,12 @@ export async function renderMusic(view) {
       searchResultsEl.innerHTML = `<div class="music-search-note">No stations matched that search.</div>`;
     } else if (state.searchResults.length) {
       searchResultsEl.innerHTML = `<div class="music-search-head">Search results</div>${state.searchResults.map((station, index) => `
-        <button class="music-item" data-play-result="${index}">
-          <span class="music-item-icon">${icon('plus', 14)}</span>
-          <span class="music-item-text"><strong>${escapeHtml(station.name)}</strong><span>${escapeHtml([station.genre, station.country].filter(Boolean).join(' · ') || 'Stream')}</span></span>
-        </button>`).join('')}`;
+        <div class="music-card">
+          <button class="music-card-btn" data-play-result="${index}">
+            <span class="music-card-icon">${icon('plus', 16)}</span>
+            <span class="music-card-text"><strong>${escapeHtml(station.name)}</strong><span>${escapeHtml([station.genre, station.country].filter(Boolean).join(' · ') || 'Stream')}</span></span>
+          </button>
+        </div>`).join('')}`;
     } else {
       searchResultsEl.innerHTML = '';
     }
@@ -314,7 +317,14 @@ export async function renderMusic(view) {
     $id('radio-art').innerHTML = icon(state.radioPlaying ? 'volume-2' : 'radio', 52);
     $id('radio-art').classList.toggle('is-playing', state.radioPlaying);
     const listButtons = stationListEl?.querySelectorAll('[data-station-index]') || [];
-    listButtons.forEach((button) => button.classList.toggle('is-active', Number(button.dataset.stationIndex) === state.radioIndex));
+    listButtons.forEach((button) => {
+      const active = Number(button.dataset.stationIndex) === state.radioIndex;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+      button.closest('.music-card')?.classList.toggle('is-active', active);
+      const cardIcon = button.querySelector('.music-card-icon');
+      if (cardIcon) cardIcon.innerHTML = icon(active ? 'volume-2' : 'radio', 18);
+    });
   }
 
   function updateRadioProgress() {
@@ -486,14 +496,16 @@ export async function renderMusic(view) {
       ytListEl.innerHTML = `<div class="music-search-note">No videos yet. Paste a YouTube link above to start your playlist.</div>`;
       return;
     }
-    ytListEl.innerHTML = state.ytPlaylist.map((item, index) => `
-      <div class="music-item-wrap">
-        <button class="music-item ${index === state.ytIndex ? 'is-active' : ''}" data-yt-index="${index}">
-          <span class="music-item-icon">${icon('play', 14)}</span>
-          <span class="music-item-text"><strong>${escapeHtml(item.title || `YouTube · ${item.id}`)}</strong><span>${escapeHtml(item.author || item.id)}</span></span>
+    ytListEl.innerHTML = state.ytPlaylist.map((item, index) => {
+      const active = index === state.ytIndex;
+      return `<div class="music-card ${active ? 'is-active' : ''}">
+        <button class="music-card-btn ${active ? 'is-active' : ''}" data-yt-index="${index}" aria-pressed="${active}">
+          <span class="music-card-icon">${icon('play', 16)}</span>
+          <span class="music-card-text"><strong>${escapeHtml(item.title || `YouTube · ${item.id}`)}</strong><span>${escapeHtml(item.author || item.id)}</span></span>
         </button>
-        <button class="icon-btn sm" data-yt-remove="${index}" aria-label="Remove video" title="Remove">${icon('x', 12)}</button>
-      </div>`).join('');
+        <button class="icon-btn sm music-card-remove" data-yt-remove="${index}" aria-label="Remove video" title="Remove">${icon('x', 12)}</button>
+      </div>`;
+    }).join('');
     const count = root.querySelector('[data-music-panel="youtube"] .card-head .tiny');
     if (count) count.textContent = `${state.ytPlaylist.length} video${state.ytPlaylist.length === 1 ? '' : 's'}`;
   }
@@ -523,7 +535,12 @@ export async function renderMusic(view) {
     if (volumeSlider) volumeSlider.value = String(state.ytVolume);
     $id('yt-volume-label').textContent = `${Math.round(state.ytVolume * 100)}%`;
     $id('yt-mute-btn').innerHTML = icon(state.ytVolume === 0 ? 'volume-x' : 'volume-2', 18);
-    ytListEl?.querySelectorAll('[data-yt-index]').forEach((button) => button.classList.toggle('is-active', Number(button.dataset.ytIndex) === state.ytIndex));
+    ytListEl?.querySelectorAll('[data-yt-index]').forEach((button) => {
+      const active = Number(button.dataset.ytIndex) === state.ytIndex;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+      button.closest('.music-card')?.classList.toggle('is-active', active);
+    });
   }
 
   function postYt(func, args = []) {

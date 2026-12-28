@@ -201,10 +201,25 @@ Keys and defaults:
 | `reduceMotion` | `false` | Disable interface animations. |
 | `dashboardOrder` | widget id array | Dashboard widget order. |
 | `dashboardHidden` | `[]` | Hidden dashboard widget ids. |
+| `dashboardHeroStyle` | `gradient` | Hero style: `gradient`, `minimal` or `solid`. |
+| `dashboardCardStyle` | `elevated` | Widget card style: `elevated`, `flat` or `outlined`. |
+| `dashboardDensity` | `comfortable` | Dashboard density: `comfortable` or `cozy`. |
+| `dashboardShowStats` | `true` | Show summary stats. |
+| `dashboardShowQuickLinks` | `true` | Show quick access tiles. |
+| `dashboardSpans` | `{}` | Per-widget column span map (`4`, `6`, `8`, `12`). |
+| `lastFolders` | `{}` | Last opened folder/filter per module (`notes`, `bookmarks`, `passwords`, `filebox`). |
+| `newsFeeds` | `[]` | Custom newspaper sources: `{ id, name, url, createdAt }`. |
+| `newsActiveSource` | `edition` | `edition` or a custom feed id. |
 | `vaultMeta` | `null` | `{ salt, verifier, iterations, createdAt }` for Password Manager. |
 | `fileboxMeta` | `null` | `{ salt, verifier, iterations, createdAt }` for FileBox. |
 | `lastBackupAt` | `null` | Last successful backup timestamp. |
 | `seededVersion` | `0` | First-run seed marker. |
+| `newsCountry` / `newsLanguage` | `IN` / `en` | Newspaper edition. |
+| `newsLayout` | `grid` | `grid`, `cards` or `list`. |
+| `syncMode` | `offline` | `offline` (default) or `online`. |
+| `syncProvider` | `""` | Active provider id (`google-drive`, `onedrive`, `dropbox`). |
+| `syncConfigs` | `{}` | Per-provider non-secret OAuth config (`clientId`, `redirectUri`); secrets live in `localStorage`. |
+| `translateEndpoint` / `translateApiKey` | `""` | Optional LibreTranslate-compatible endpoint; never synced. |
 
 ## IndexedDB
 

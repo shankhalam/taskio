@@ -10,31 +10,34 @@ Designed and developed by **Shan Khalam**.
 
 | Module | What it does |
 | --- | --- |
-| **Dashboard** | A focused welcome view with today’s tasks, upcoming events, key stats and optional widgets. |
-| **Action Tracker** | Commitments and follow-ups with status, priority, labels, comments, attachments, reminders, CSV export and a detail timeline. |
+| **Dashboard** | A focused welcome view with today’s tasks, upcoming events, key stats and optional widgets, plus customisation for hero/card styling, density, widget visibility, order and widths. |
+| **Action Tracker** | Card-based tracker for commitments and follow-ups with status, priority, labels, comments, attachments, reminders, CSV export and a detail timeline. |
 | **Expense Tracker** | Accounts, income/expense transactions, categories, monthly budgets, recurring entries, charts and CSV/XLS/PDF export. |
 | **Password Manager** | Encrypted credential vault with a master password, generator, strength meter, folders, rotation alerts, clipboard clearing and auto-lock. |
-| **To-Do** | Multiple lists, subtasks, priorities, tags, recurrence, reminders, calendar and list views. |
+| **To-Do** | Card-based task list with multiple lists, subtasks and progress bars, priorities, tags, recurrence, reminders, calendar and list views. |
 | **Kanban Board** | Multiple boards, custom columns, drag-and-drop cards, checklists, labels, due dates and archiving. |
-| **Notes** | Rich editor with headings, alignment, indent, spacing, lists, checklist, highlight, code, tables, links and attachments; optional selection/whole-note Translate; folders, tags, pinning, autosave and Markdown/TXT/HTML/PDF export. |
+| **Notes** | Rich editor with headings, alignment, indent, spacing, lists, checklist, font colour, highlight colour, separator, code, tables, links and attachments with in-app viewing/download; optional selection/whole-note Translate (browser API, LibreTranslate endpoint, Google Translate inside the note or open in a new tab); last-used folder restore, tags, pinning, autosave and Markdown/TXT/HTML/PDF export. |
 | **Bookmarks** | Folders, tags, favourites, favicon lookup, duplicate detection and HTML/JSON import-export. |
 | **Calendar Notes** | Month, week and day views; events, date notes, recurrence, colour categories and To-Do/Action integration. |
-| **Newspaper** | Public RSS headlines in grid, card or list layouts; country selected in Settings, in-section language selector (India starts with English, Malayalam and Hindi), cached offline reading and a three-quarter-size in-app reader that shows only the extracted article heading and body with a close button. |
+| **Newspaper** | Public RSS headlines in grid, card or list layouts plus user-added custom RSS/Atom feed URLs with a source switcher and feed manager; country selected in Settings, in-section language selector (India starts with English, Malayalam and Hindi), per-source cached offline reading and a three-quarter-size in-app reader that shows only the extracted article heading and body with a close button. |
 | **Music Player** | Online radio stations plus YouTube playback through the official embed, with the player kept mounted in a tiny hidden area behind a compact Taskio Ads panel while audio plays; play/pause, previous/next, volume, seek (where supported), track info and clear errors. No copyrighted audio is downloaded or stored. |
 | **QR & Barcode** | Instant offline QR (versions 1–10, ECC L/M/Q/H) and barcode (Code 128, Code 39, EAN-13, EAN-8, UPC-A) generation with colours, sizes, presets and PNG/SVG/copy export. |
 | **FileBox** | A separately encrypted file safe with folders, drag-and-drop import, previews, recycle bin and encrypted backups. |
 | **Utility Prints** | 45 editable printable templates across finance, business, planning, operations, events and labels — including Purchase List, Shopping List, Monthly Expense Tracker, Daily Expense List, Income Tracker, Budget Planner, To-Do List, Meeting Notes, Daily Task Sheet, Weekly Task Planner, Contact Information Sheet, Personal Information Form, Inventory Checklist and printable Monthly Calendar, Monthly Date-Box Planner, Weekly Calendar and Yearly Calendar. HR/People templates were removed in 2.0.1. |
-| **Settings** | Appearance, profile, regional formats, news & translation, notifications, security, backup/restore, optional cloud sync, storage, shortcuts and about. |
+| **Settings** | Appearance, profile, regional formats, news & translation, notifications, security, backup/restore, optional cloud sync with automatic provider folder creation, storage, shortcuts, Support Taskio (Buy Me a Coffee) and about. |
 
 Every visible control is wired up. There are no placeholder screens.
 
 ### What is new in 2.0.1
 
-- **Dashboard Notes overflow fixed** — long titles, timestamps and narrow cards stay inside their widget without overlapping adjacent content.
-- **Notes advanced formatting and optional Translate** — alignment, indent/outdent, line spacing, highlight, H1–H3, clear formatting and undo/redo. Existing notes remain compatible (`formatVersion: 2` is added lazily on save). Translate runs only on explicit user action through the browser Translator API when available or a LibreTranslate-compatible endpoint configured in Settings.
+- **Dashboard customisation** — choose gradient, minimal or solid hero styling; elevated, flat or outlined cards; comfortable or cozy density; show/hide stats and quick links; reorder widgets, choose widths and pick which widgets are visible. Dashboard Notes overflow is fixed so long titles, timestamps and narrow cards stay inside their widget.
+- **Notes advanced formatting and optional Translate** — alignment, indent/outdent, line spacing, font colour, highlight colour, separator, H1–H3, clear formatting and undo/redo; tables insert real tables instead of literal text. Attachments can be viewed in-app (images, PDF, text, audio, video) or downloaded. Translate runs only on explicit user action through the browser Translator API, a configured LibreTranslate-compatible endpoint, or Google Translate either inside the note or opened in a new tab. Existing notes remain compatible (`formatVersion: 2` is added lazily on save).
+- **Newspaper custom sources** — add any public RSS/Atom feed URL in the Newspaper module, switch sources without leaving the page, manage/delete feeds and keep separate offline caches for each custom feed.
+- **Refreshed tracker cards and calmer navigation** — Action Tracker and To-Do use card layouts with priority accents, status badges and subtask progress. Notes, Bookmarks, Passwords and FileBox reopen the last folder/filter you used instead of expanding everything. The collapsed sidebar persists until toggled and shows a tooltip naming each tool.
+- **Easier cloud sync with an automatic Taskio folder** — Offline Mode remains the default. Clicking a provider prompts sign-in (or a one-time app-credential setup), then Taskio automatically creates a dedicated `Taskio/taskio-sync.json` snapshot inside the provider's private area. In Online Mode that online copy is primary and the local database is an automatic offline fallback, with pending changes, auto-sync on reconnect, stable-ID/timestamp merge, tombstones, conflict handling (`newest` or `keep-both`) and manual sync. Disconnecting or switching back to Offline Mode never deletes local data. No Taskio server or bundled credentials are involved; see [docs/cloud-sync.md](docs/cloud-sync.md).
+- **Support Taskio** — Settings includes a Buy Me a Coffee card and link (optional, external, no payment data touches Taskio).
 - **Utility & Prints restructured** — HR & People and its six templates are gone; 13 practical templates and four printable calendar layouts (Monthly Calendar, Monthly Date-Box Planner, Weekly Calendar and Yearly Calendar) were added and existing close templates kept (45 total), all editable, printable and PDF-exportable via the browser print dialog.
-- **New modules** — Newspaper, Music Player and QR & Barcode Generator. The Calendar & Task Planner page was removed; its printable date-box layout now lives in Utility Prints.
-- **Optional offline-first cloud sync** — Offline Mode is the default. Online Mode connects your own Google Drive, Microsoft OneDrive or Dropbox account via official OAuth 2.0 + PKCE and a private app folder, with pending offline changes, auto-sync on reconnect, stable-ID/timestamp merge with tombstones, conflict handling (`newest` or `keep-both`), and manual sync. Disconnecting or switching back to Offline Mode never deletes local data. No Taskio server or bundled credentials are involved; see [docs/cloud-sync.md](docs/cloud-sync.md).
+- **New modules** — Newspaper, Music Player and QR & Barcode Generator. Radio stations and YouTube URLs are shown as cards below the player. The Calendar & Task Planner page was removed; its printable date-box layout now lives in Utility Prints.
 - **Safe upgrade** — the IndexedDB schema upgrades to version 2 by adding the `syncQueue` store without touching existing records; SQLite adds the same allowed store; all previous settings receive V2 defaults.
 
 ## Quick start (web)
@@ -157,7 +160,7 @@ Taskio/
 │   │   │   ├── qr.js          Dependency-free QR encoder and SVG renderer
 │   │   │   ├── barcode.js     Code 128/39, EAN-13/8 and UPC-A encoders
 │   │   │   ├── news.js        RSS catalogue, fetch, dedupe, offline cache
-│   │   │   ├── translate.js   Optional browser/LibreTranslate translation
+│   │   │   ├── translate.js   Optional browser/LibreTranslate/Google translation
 │   │   │   └── sync.js        Optional cloud sync engine and OAuth adapters
 │   │   └── modules/           One file per module
 │   └── assets/icons/          SVG and PNG app icons
@@ -201,7 +204,7 @@ Taskio/
 - Vaults auto-lock after inactivity (configurable) and can be locked instantly from the topbar, Settings, or the profile menu.
 - Copied passwords can be cleared from the clipboard automatically.
 - Backups are manual and portable. Encrypted `.taskio` backups use a separate passphrase and PBKDF2 + AES-256-GCM.
-- Optional cloud sync stores a `taskio-cloud-sync` v1 snapshot in your own provider's private app folder only after you connect it. OAuth tokens and client secrets stay in this browser's `localStorage`, are never synced and are not included in backups. If you enable sync, your app data (including encrypted vault/file ciphertext) leaves the device to that provider; Offline Mode remains the default.
+- Optional cloud sync stores a `taskio-cloud-sync` v1 snapshot at `Taskio/taskio-sync.json` inside your own provider's private app folder only after you connect it. OAuth tokens and client secrets stay in this browser's `localStorage`, are never synced and are not included in backups. If you enable sync, your app data (including encrypted vault/file ciphertext) leaves the device to that provider; Offline Mode remains the default and local data is used as a fallback when offline.
 - There is **no recovery path** if a master password is lost. That is a deliberate consequence of never storing it.
 
 Read [docs/security.md](docs/security.md) for the full model and threat boundaries.
@@ -234,8 +237,8 @@ Taskio targets current evergreen browsers: Chrome/Edge 100+, Firefox 100+, and S
 - Printing uses the browser's print dialog. Choose “Save as PDF” to create a PDF.
 - Bookmark metadata fetching is best-effort and subject to the target site's CORS policy.
 - Newspaper feeds and Music Player stations depend on third-party public services. Direct RSS fetches can be blocked by CORS; configure a text proxy in Settings → News & translation if needed. Some publishers block automatic article extraction; the in-app reader then shows a clean summary and an “Open original” link instead of embedding the publisher site. Radio station availability varies; YouTube playback uses the official embedded player and depends on the video being public and embeddable.
-- Cloud sync needs your own OAuth app client ID from Google Cloud, Microsoft Entra or Dropbox. Google web clients also need the client secret. Live sync cannot be exercised without those credentials and a network connection.
-- Notes translation is optional and only runs when a browser Translator API or LibreTranslate-compatible endpoint is available. It sends the translated passage only after you press Translate.
+- Cloud sync needs your own OAuth app client ID from Google Cloud, Microsoft Entra or Dropbox. Google web clients also need the client secret. Taskio automatically creates the dedicated `Taskio/` folder on first sync and falls back to the local database while offline. Live sync cannot be exercised without those credentials and a network connection.
+- Notes translation is optional and only runs when you press Translate. It can use a browser Translator API, a LibreTranslate-compatible endpoint configured in Settings, Google Translate inside the note, or open Google Translate in a new tab. Text is sent to the chosen provider only after that explicit action.
 - QR and barcode output was verified structurally; scan-test generated codes with your target devices before printing at scale.
 - Reminders are in-app while Taskio is open, plus optional browser notifications if permission is granted. There is no background push service.
 - The security implementation is careful and uses standard primitives, but this project has not undergone an independent security audit.

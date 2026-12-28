@@ -44,6 +44,9 @@ export async function renderBookmarks(view, ctx) {
   root.className = 'view-inner';
   view.append(root);
   state.search = ctx.query.q || '';
+  const savedFolder = ctx.query.folder || store.lastFolder('bookmarks', '');
+  state.folder = savedFolder && folders().includes(savedFolder) ? savedFolder : '';
+  if (ctx.query.folder && state.folder === ctx.query.folder) store.setLastFolder('bookmarks', state.folder);
   if (ctx.query.new === '1') setTimeout(() => openBookmarkEditor(), 120);
 
   root.innerHTML = `
@@ -181,7 +184,11 @@ export async function renderBookmarks(view, ctx) {
   })();
 
   const onChange = (event) => {
-    if (event.target.id === 'bm-folder') { state.folder = event.target.value; renderGrid(); }
+    if (event.target.id === 'bm-folder') {
+      state.folder = event.target.value;
+      store.setLastFolder('bookmarks', state.folder);
+      renderGrid();
+    }
     if (event.target.id === 'bm-tag') { state.tag = event.target.value; renderGrid(); }
     if (event.target.id === 'bm-sort') { state.sort = event.target.value; renderGrid(); }
   };

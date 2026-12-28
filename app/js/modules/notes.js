@@ -8,11 +8,12 @@ import { store } from '../core/store.js';
 import { icon } from '../core/icons.js';
 import {
   $, $$, escapeHtml, fmtDate, fmtRelative, sanitizeHtml, stripHtml, matchesQuery,
-  uid, downloadText, truncate, debounce, fmtDateTime, todayISO,
+  uid, downloadText, truncate, debounce, fmtDateTime, todayISO, fmtBytes, downloadBlob,
 } from '../core/utils.js';
 import { openModal, confirmDialog, toast, toastError, emptyState, promptDialog } from '../core/ui.js';
 import {
   TRANSLATE_LANGUAGES, languageLabel, hasBrowserTranslator, translateText, textToNoteHtml,
+  googleTranslateUrl, GOOGLE_TRANSLATE_TEXT_LIMIT,
 } from '../core/translate.js';
 
 const state = {
@@ -33,7 +34,10 @@ export async function renderNotes(view, ctx) {
   view.append(root);
 
   state.search = ctx.query.q || '';
-  state.folder = ctx.query.folder || '';
+  const savedFolder = ctx.query.folder || store.lastFolder('notes', '');
+  const validFolders = new Set(['', '__unfiled__', ...FOLDERS()]);
+  state.folder = validFolders.has(savedFolder) ? savedFolder : '';
+  if (ctx.query.folder && state.folder === ctx.query.folder) store.setLastFolder('notes', state.folder);
 
   const notes = () => [...store.all('notes')].sort((a, b) => Number(b.pinned) - Number(a.pinned) || String(b.updatedAt).localeCompare(String(a.updatedAt)));
   const visibleNotes = () => notes().filter((note) => {
@@ -126,7 +130,14 @@ export async function renderNotes(view, ctx) {
         <button class="icon-btn" data-cmd="italic" title="Italic (Ctrl+I)" aria-label="Italic">${icon('italic', 15)}</button>
         <button class="icon-btn" data-cmd="underline" title="Underline (Ctrl+U)" aria-label="Underline">${icon('underline', 15)}</button>
         <button class="icon-btn" data-cmd="strikeThrough" title="Strikethrough" aria-label="Strikethrough">${icon('strikethrough', 15)}</button>
-        <button class="icon-btn" data-action="highlight" title="Highlight text" aria-label="Highlight text">${icon('highlighter', 15)}</button>
+        <label class="icon-btn tb-color-pick" title="Text colour" aria-label="Text colour">
+          ${icon('palette', 15)}
+          <input type="color" id="note-text-color" value="#d92d20" aria-label="Text colour" />
+        </label>
+        <label class="icon-btn tb-color-pick" title="Highlight colour" aria-label="Highlight colour">
+          ${icon('highlighter', 15)}
+          <input type="color" id="note-highlight-color" value="#ffe58a" aria-label="Highlight colour" />
+        </label>
         <span class="tb-sep"></span>
         <button class="icon-btn" data-block="h1" title="Heading 1" aria-label="Heading 1">H1</button>
         <button class="icon-btn" data-block="h2" title="Heading 2">H2</button>
@@ -155,6 +166,7 @@ export async function renderNotes(view, ctx) {
         <button class="icon-btn" data-action="code" title="Code block">${icon('code', 15)}</button>
         <button class="icon-btn" data-action="link" title="Insert link">${icon('link', 15)}</button>
         <button class="icon-btn" data-action="table" title="Insert table">${icon('table', 15)}</button>
+        <button class="icon-btn" data-action="separator" title="Insert separator" aria-label="Insert separator">${icon('separator', 15)}</button>
         <button class="icon-btn" data-action="attach" title="Attach a file">${icon('paperclip', 15)}</button>
         <span class="tb-sep"></span>
         <button class="icon-btn" data-action="clear-format" title="Clear formatting" aria-label="Clear formatting">${icon('remove-formatting', 15)}</button>
@@ -163,6 +175,22 @@ export async function renderNotes(view, ctx) {
         <span class="tiny subtle" id="word-count">${wordCount(note.content)}</span>
       </div>
       <div class="note-content" id="note-content" contenteditable="true" spellcheck="true" data-placeholder="Start writing…">${sanitizeHtml(note.content || '')}</div>
+      ${note.attachments?.length ? `<div class="note-attachments" id="note-attachments">
+        <div class="note-attachments-head"><span>${icon('paperclip', 13)} Attachments</span><span class="tiny subtle">${note.attachments.length}</span></div>
+        <div class="note-attachment-list">
+          ${note.attachments.map((att) => `
+            <div class="note-attachment" data-attachment="${escapeHtml(att.id)}">
+              <span class="note-attachment-icon">${icon(attachmentIconName(att), 16)}</span>
+              <span class="note-attachment-main">
+                <strong>${escapeHtml(att.name || 'Attachment')}</strong>
+                <span>${escapeHtml(fmtBytes(Number(att.size) || 0))} · ${escapeHtml(attachmentKindLabel(att))}</span>
+              </span>
+              <button class="icon-btn sm" data-view-attachment="${escapeHtml(att.id)}" title="View ${escapeHtml(att.name || 'attachment')}" aria-label="View ${escapeHtml(att.name || 'attachment')}">${icon('eye', 14)}</button>
+              <button class="icon-btn sm" data-download-attachment="${escapeHtml(att.id)}" title="Download ${escapeHtml(att.name || 'attachment')}" aria-label="Download ${escapeHtml(att.name || 'attachment')}">${icon('download', 14)}</button>
+              <button class="icon-btn sm danger" data-remove-attachment="${escapeHtml(att.id)}" title="Remove attachment" aria-label="Remove ${escapeHtml(att.name || 'attachment')}">${icon('x', 14)}</button>
+            </div>`).join('')}
+        </div>
+      </div>` : ''}
       <div class="note-editor-foot">
         <span class="save-state" id="save-state">${icon('check', 11)} Saved</span>
         <span>·</span>
@@ -262,26 +290,94 @@ export async function renderNotes(view, ctx) {
     tagsField.addEventListener('blur', flushIfDirty);
     colorField.addEventListener('blur', flushIfDirty);
 
-    editorEl.querySelector('.editor-toolbar').addEventListener('mousedown', (event) => {
-      // Keep the selection in the editor when using the toolbar.
+    const toolbar = editorEl.querySelector('.editor-toolbar');
+    let toolbarRange = null;
+
+    const rangeInsideContent = () => {
+      const selection = window.getSelection();
+      if (!selection || !selection.rangeCount) return null;
+      const range = selection.getRangeAt(0);
+      if (!range || !content.contains(range.commonAncestorContainer)) return null;
+      return range.cloneRange();
+    };
+
+    const restoreContentSelection = (range = toolbarRange) => {
+      content.focus({ preventScroll: true });
+      if (!range || !range.startContainer?.isConnected || !content.contains(range.commonAncestorContainer)) return false;
+      const selection = window.getSelection();
+      if (!selection) return false;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return true;
+    };
+
+    const rememberSelection = () => {
+      const range = rangeInsideContent();
+      if (range) toolbarRange = range;
+    };
+    content.addEventListener('keyup', rememberSelection);
+    content.addEventListener('mouseup', rememberSelection);
+
+    toolbar.addEventListener('mousedown', (event) => {
+      rememberSelection();
+      // Keep the selection in the editor when using toolbar buttons.
       if (event.target.closest('button')) event.preventDefault();
     });
 
-    editorEl.querySelector('.editor-toolbar').addEventListener('click', async (event) => {
+    const runCommand = (cmd, showUi = false, value = null) => {
+      if (typeof document.execCommand !== 'function') return false;
+      try { return document.execCommand(cmd, Boolean(showUi), value); } catch { return false; }
+    };
+    const runStyled = (cmd, value = null) => {
+      runCommand('styleWithCSS', false, true);
+      const ok = runCommand(cmd, false, value);
+      runCommand('styleWithCSS', false, false);
+      return ok;
+    };
+
+    const applyInlineStyle = (prop, value, { command, fallbackTag }) => {
+      restoreContentSelection();
+      const selection = window.getSelection();
+      const hasSelection = Boolean(selection && selection.rangeCount);
+      if (!hasSelection || selection.isCollapsed) {
+        toast('Select some text in the note first.', { type: 'info', duration: 2200 });
+        return false;
+      }
+      const ok = runStyled(command, value);
+      if (ok) return true;
+      const range = selection.getRangeAt(0);
+      if (!content.contains(range.commonAncestorContainer)) return false;
+      const wrapper = document.createElement(fallbackTag);
+      if (prop === 'color') wrapper.style.color = value;
+      else wrapper.style.backgroundColor = value;
+      try {
+        range.surroundContents(wrapper);
+      } catch {
+        wrapper.append(range.extractContents());
+        range.insertNode(wrapper);
+      }
+      selection.removeAllRanges();
+      const next = document.createRange();
+      next.selectNodeContents(wrapper);
+      selection.addRange(next);
+      toolbarRange = next.cloneRange();
+      return true;
+    };
+
+    editorEl.querySelector('#note-text-color')?.addEventListener('change', (event) => {
+      const value = event.target.value;
+      if (applyInlineStyle('color', value, { command: 'foreColor', fallbackTag: 'span' })) onEdit();
+    });
+    editorEl.querySelector('#note-highlight-color')?.addEventListener('change', (event) => {
+      const value = event.target.value;
+      if (applyInlineStyle('background-color', value, { command: 'hiliteColor', fallbackTag: 'mark' })) onEdit();
+    });
+
+    toolbar.addEventListener('click', async (event) => {
       const button = event.target.closest('button');
       if (!button) return;
       content.focus();
 
-      const runCommand = (cmd, value = null) => {
-        if (typeof document.execCommand !== 'function') return false;
-        try { return document.execCommand(cmd, false, value); } catch { return false; }
-      };
-      const runStyled = (cmd, value = null) => {
-        runCommand('styleWithCSS', true);
-        const ok = runCommand(cmd, value);
-        runCommand('styleWithCSS', false);
-        return ok;
-      };
       if (button.dataset.cmd) {
         const cmd = button.dataset.cmd;
         if (['justifyLeft', 'justifyCenter', 'justifyRight', 'justifyFull', 'indent', 'outdent'].includes(cmd)) runStyled(cmd);
@@ -292,24 +388,9 @@ export async function renderNotes(view, ctx) {
         runCommand('insertHTML', false, '<ul><li><input type="checkbox"> List item</li></ul><p><br></p>');
       } else if (button.dataset.action === 'code') {
         runCommand('insertHTML', false, '<pre><code>code goes here</code></pre><p><br></p>');
-      } else if (button.dataset.action === 'highlight') {
-        const ok = runStyled('hiliteColor', '#ffe58a');
-        if (!ok) {
-          const selection = window.getSelection();
-          if (selection && selection.rangeCount && !selection.isCollapsed && content.contains(selection.anchorNode)) {
-            const range = selection.getRangeAt(0);
-            const mark = document.createElement('mark');
-            try {
-              range.surroundContents(mark);
-            } catch {
-              mark.append(range.extractContents());
-              range.insertNode(mark);
-            }
-            selection.removeAllRanges();
-            const next = document.createRange();
-            next.selectNodeContents(mark);
-            selection.addRange(next);
-          }
+      } else if (button.dataset.action === 'separator') {
+        if (!runCommand('insertHorizontalRule', false)) {
+          runCommand('insertHTML', false, '<hr><p><br></p>');
         }
       } else if (button.dataset.action === 'clear-format') {
         runCommand('removeFormat');
@@ -321,8 +402,12 @@ export async function renderNotes(view, ctx) {
           });
         }
       } else if (button.dataset.action === 'link') {
+        const linkRange = rangeInsideContent();
         const url = await promptDialog({ title: 'Insert link', label: 'URL', placeholder: 'https://example.com', type: 'url' });
-        if (url) runCommand('createLink', false, url);
+        if (url) {
+          restoreContentSelection(linkRange || toolbarRange);
+          runCommand('createLink', false, url);
+        }
       } else if (button.dataset.action === 'table') {
         const rows = Array.from({ length: 3 }, () => `<tr>${'<td>&nbsp;</td>'.repeat(3)}</tr>`).join('');
         runCommand('insertHTML', false, `<table><thead><tr><th>Column</th><th>Column</th><th>Column</th></tr></thead><tbody>${rows}</tbody></table><p><br></p>`);
@@ -395,6 +480,44 @@ export async function renderNotes(view, ctx) {
       if (state.dirty) await flushSave();
       if (attached) renderEditor();
     });
+
+    const attachmentsEl = editorEl.querySelector('#note-attachments');
+    if (attachmentsEl) {
+      const findAttachment = (id) => (store.get('notes', noteId)?.attachments || []).find((item) => item.id === id);
+      attachmentsEl.addEventListener('click', async (event) => {
+        const viewBtn = event.target.closest('[data-view-attachment]');
+        if (viewBtn) {
+          const att = findAttachment(viewBtn.dataset.viewAttachment);
+          if (att) openAttachmentViewer(att, store.get('notes', noteId)?.title || 'Note');
+          return;
+        }
+        const downloadBtn = event.target.closest('[data-download-attachment]');
+        if (downloadBtn) {
+          const att = findAttachment(downloadBtn.dataset.downloadAttachment);
+          if (att) downloadAttachment(att);
+          return;
+        }
+        const removeBtn = event.target.closest('[data-remove-attachment]');
+        if (removeBtn) {
+          const att = findAttachment(removeBtn.dataset.removeAttachment);
+          if (!att) return;
+          const ok = await confirmDialog({
+            title: 'Remove attachment?',
+            message: `“${escapeHtml(att.name || 'Attachment')}” will be removed from this note. Existing content in the note is not changed.`,
+            confirmText: 'Remove attachment',
+            danger: true,
+          });
+          if (!ok) return;
+          await flushSave();
+          const current = store.get('notes', noteId);
+          if (!current) return;
+          const remaining = (current.attachments || []).filter((item) => item.id !== att.id);
+          await store.save('notes', { ...current, attachments: remaining });
+          toast('Attachment removed.', { type: 'success' });
+          renderEditor();
+        }
+      });
+    }
   };
 
   const renderAll = () => {
@@ -441,6 +564,7 @@ export async function renderNotes(view, ctx) {
       else await store.save('notes', { title: '', content: '', folder: name, tags: [], color: '#5b5bd6' });
       state.dirty = false;
       state.folder = name;
+      store.setLastFolder('notes', name);
       root.querySelector('#note-folder-filter').innerHTML = `<option value="">All folders</option>${FOLDERS().map((f) => `<option value="${escapeHtml(f)}" ${state.folder === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}<option value="__unfiled__">Unfiled</option>`;
       renderAll();
       toast('Folder created.', { type: 'success' });
@@ -485,6 +609,7 @@ export async function renderNotes(view, ctx) {
   const onChange = (event) => {
     if (event.target.id === 'note-folder-filter') {
       state.folder = event.target.value;
+      store.setLastFolder('notes', state.folder);
       renderList();
     }
   };
@@ -572,10 +697,10 @@ function openTranslateModal(note, contentEl, savedRange, onApplied) {
   const apiKey = String(store.setting('translateApiKey') || '').trim();
   const browserAvailable = hasBrowserTranslator();
   const providerHint = browserAvailable
-    ? 'Your browser’s built-in Translator API is available and will be used first. If it is not ready, a configured endpoint is used.'
+    ? 'Your browser’s built-in Translator API is available and will be used first in Auto mode. Google Translate can also translate inside the note or open in a new tab.'
     : endpoint
-      ? 'Your browser has no built-in Translator API, so the LibreTranslate-compatible endpoint configured in Settings will be used.'
-      : 'Translation is optional and requires a provider: use a browser with the built-in Translator API, or configure a LibreTranslate-compatible endpoint in Settings → News & translation.';
+      ? 'Your browser has no built-in Translator API, so Auto mode uses the LibreTranslate-compatible endpoint from Settings. Google Translate can also translate inside the note or open in a new tab.'
+      : 'Translation is optional and requires a provider in Auto mode: use the built-in Translator API or configure a LibreTranslate-compatible endpoint in Settings → News & translation. You can also choose Google Translate or open Google Translate in a new tab.';
 
   let translatedText = '';
   let activeTarget = defaultTarget;
@@ -592,9 +717,14 @@ function openTranslateModal(note, contentEl, savedRange, onApplied) {
       <div class="form-grid">
         <div class="field"><label for="tr-source">From</label><select class="select" id="tr-source">${optionList([{ value: 'auto', label: 'Auto-detect' }, ...TRANSLATE_LANGUAGES.map((l) => ({ value: l.code, label: l.label }))], 'auto')}</select></div>
         <div class="field"><label for="tr-target">To</label><select class="select" id="tr-target">${optionList(TRANSLATE_LANGUAGES.map((l) => ({ value: l.code, label: l.label })), defaultTarget)}</select></div>
+        <div class="field span-2"><label for="tr-provider">Translator</label><select class="select" id="tr-provider">${optionList([
+          { value: 'auto', label: 'Auto — browser translator or configured endpoint' },
+          { value: 'google', label: 'Google Translate (translate inside this note)' },
+        ], 'auto')}</select></div>
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap">
         <button class="btn btn-primary" data-translate-run>${icon('translate', 15)} Translate</button>
+        <a class="btn" id="tr-open-google" href="${escapeHtml(googleTranslateUrl(text, { source: 'auto', target: defaultTarget }))}" target="_blank" rel="noopener noreferrer">${icon('external-link', 15)} Open Google Translate</a>
         <span class="tiny subtle" id="tr-meta"></span>
       </div>
       <div class="sync-error" id="tr-error" role="alert" hidden></div>
@@ -609,6 +739,8 @@ function openTranslateModal(note, contentEl, savedRange, onApplied) {
 
   const sourceEl = handle.modal.querySelector('#tr-source');
   const targetEl = handle.modal.querySelector('#tr-target');
+  const providerEl = handle.modal.querySelector('#tr-provider');
+  const googleLink = handle.modal.querySelector('#tr-open-google');
   const runBtn = handle.modal.querySelector('[data-translate-run]');
   const errorEl = handle.modal.querySelector('#tr-error');
   const previewEl = handle.modal.querySelector('#tr-preview');
@@ -618,6 +750,21 @@ function openTranslateModal(note, contentEl, savedRange, onApplied) {
   const applyBtn = handle.footer.querySelector('[data-translate-apply]');
 
   handle.footer.querySelector('[data-cancel]').addEventListener('click', handle.close);
+
+  const updateGoogleLink = () => {
+    if (!googleLink) return;
+    googleLink.href = googleTranslateUrl(text, { source: sourceEl.value, target: targetEl.value });
+    googleLink.title = text.length > GOOGLE_TRANSLATE_TEXT_LIMIT
+      ? `Google Translate accepts up to ${GOOGLE_TRANSLATE_TEXT_LIMIT.toLocaleString()} characters in the link; the first ${GOOGLE_TRANSLATE_TEXT_LIMIT.toLocaleString()} are included.`
+      : 'Open Google Translate in a new tab';
+  };
+  sourceEl.addEventListener('change', updateGoogleLink);
+  targetEl.addEventListener('change', updateGoogleLink);
+  updateGoogleLink();
+  const extraEl = handle.modal.querySelector('#tr-extra');
+  if (extraEl && text.length > GOOGLE_TRANSLATE_TEXT_LIMIT) {
+    extraEl.textContent = `This note is longer than ${GOOGLE_TRANSLATE_TEXT_LIMIT.toLocaleString()} characters. Google Translate opened in a new tab receives the first ${GOOGLE_TRANSLATE_TEXT_LIMIT.toLocaleString()} characters; translating inside the note handles the full text (up to 12,000 characters).`;
+  }
 
   const showError = (message) => {
     errorEl.hidden = false;
@@ -643,11 +790,17 @@ function openTranslateModal(note, contentEl, savedRange, onApplied) {
         target: activeTarget,
         endpoint,
         apiKey,
+        provider: providerEl?.value || 'auto',
       });
       translatedText = result.text;
       previewEl.innerHTML = textToNoteHtml(translatedText, escapeHtml);
       previewEl.hidden = false;
-      metaEl.textContent = `Translated to ${languageLabel(activeTarget)} · ${result.provider === 'browser' ? 'browser translator' : 'configured endpoint'}`;
+      const providerLabel = result.provider === 'google'
+        ? 'Google Translate'
+        : result.provider === 'browser'
+          ? 'browser translator'
+          : 'configured endpoint';
+      metaEl.textContent = `Translated to ${languageLabel(activeTarget)} · ${providerLabel}`;
       copyBtn.disabled = false;
       insertBtn.disabled = false;
       applyBtn.disabled = false;
@@ -717,6 +870,139 @@ function openTranslateModal(note, contentEl, savedRange, onApplied) {
   });
 
   setTimeout(() => handle.modal.querySelector('[data-translate-run]')?.focus(), 40);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Attachments                                                                 */
+/* -------------------------------------------------------------------------- */
+
+function attachmentKind(att) {
+  const type = String(att?.type || '').toLowerCase();
+  const name = String(att?.name || '').toLowerCase();
+  if (type.startsWith('image/')) return 'image';
+  if (type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
+  if (type.startsWith('audio/')) return 'audio';
+  if (type.startsWith('video/')) return 'video';
+  if (type.startsWith('text/') || /\.(txt|md|csv|json|xml|log|js|ts|css|html|yml|yaml)$/i.test(name)) return 'text';
+  return 'file';
+}
+
+function attachmentIconName(att) {
+  const kind = attachmentKind(att);
+  if (kind === 'image') return 'image';
+  if (kind === 'pdf') return 'file-pdf';
+  if (kind === 'text') return 'file-text';
+  if (kind === 'audio') return 'music';
+  return 'file';
+}
+
+function attachmentKindLabel(att) {
+  const kind = attachmentKind(att);
+  if (kind === 'image') return 'Image';
+  if (kind === 'pdf') return 'PDF';
+  if (kind === 'text') return 'Text';
+  if (kind === 'audio') return 'Audio';
+  if (kind === 'video') return 'Video';
+  return att?.type || 'File';
+}
+
+function dataUrlToBlob(dataUrl) {
+  const value = String(dataUrl || '');
+  const comma = value.indexOf(',');
+  if (!value.startsWith('data:') || comma < 0) throw new Error('The attachment data is invalid.');
+  const meta = value.slice(5, comma);
+  const isBase64 = /;base64/i.test(meta);
+  const mime = meta.split(';')[0] || 'application/octet-stream';
+  const payload = value.slice(comma + 1);
+  if (!isBase64) return new Blob([decodeURIComponent(payload)], { type: mime });
+  const binary = atob(payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+function decodeDataUrlText(dataUrl) {
+  const value = String(dataUrl || '');
+  const comma = value.indexOf(',');
+  if (!value.startsWith('data:') || comma < 0) return '';
+  const meta = value.slice(5, comma);
+  const payload = value.slice(comma + 1);
+  try {
+    if (!/;base64/i.test(meta)) return decodeURIComponent(payload);
+    const binary = atob(payload);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    if (typeof TextDecoder === 'function') return new TextDecoder('utf-8').decode(bytes);
+    return decodeURIComponent(Array.from(bytes, (byte) => `%${byte.toString(16).padStart(2, '0')}`).join(''));
+  } catch {
+    return '';
+  }
+}
+
+function downloadAttachment(att) {
+  if (!att?.dataUrl) {
+    toast('This attachment has no stored file data.', { type: 'warning' });
+    return;
+  }
+  const name = att.name || 'attachment';
+  try {
+    downloadBlob(dataUrlToBlob(att.dataUrl), name);
+  } catch {
+    const link = document.createElement('a');
+    link.href = att.dataUrl;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+  toast(`${name} downloaded.`, { type: 'success', duration: 1800 });
+}
+
+async function openAttachmentViewer(att, noteTitle) {
+  if (!att?.dataUrl) {
+    toast('This attachment has no stored file data.', { type: 'warning' });
+    return;
+  }
+  const kind = attachmentKind(att);
+  let preview = '';
+  if (kind === 'image') {
+    preview = `<div class="attachment-preview attachment-preview-image"><img src="${escapeHtml(att.dataUrl)}" alt="${escapeHtml(att.name || 'Image attachment')}" /></div>`;
+  } else if (kind === 'pdf') {
+    preview = `<div class="attachment-preview attachment-preview-pdf"><iframe src="${escapeHtml(att.dataUrl)}" title="${escapeHtml(att.name || 'PDF attachment')}"></iframe></div>
+      <p class="hint">If the PDF does not display in your browser, use Download PDF.</p>`;
+  } else if (kind === 'text') {
+    const content = await decodeDataUrlText(att.dataUrl);
+    preview = `<pre class="attachment-preview attachment-preview-text">${escapeHtml(content.slice(0, 100_000) || 'This file is empty.')}</pre>
+      ${content.length > 100_000 ? '<p class="hint">Preview truncated at 100,000 characters. Download the file to see the whole content.</p>' : ''}`;
+  } else if (kind === 'audio') {
+    preview = `<div class="attachment-preview attachment-preview-media"><audio controls src="${escapeHtml(att.dataUrl)}"></audio></div>`;
+  } else if (kind === 'video') {
+    preview = `<div class="attachment-preview attachment-preview-media"><video controls src="${escapeHtml(att.dataUrl)}"></video></div>`;
+  } else {
+    preview = `<div class="attachment-preview attachment-preview-generic">
+      <span class="note-attachment-icon">${icon(attachmentIconName(att), 28)}</span>
+      <strong>${escapeHtml(att.name || 'Attachment')}</strong>
+      <span>${escapeHtml(fmtBytes(Number(att.size) || 0))} · ${escapeHtml(attachmentKindLabel(att))}</span>
+      <p class="hint">This file type cannot be previewed here. Download it to open it with a compatible app.</p>
+    </div>`;
+  }
+  const handle = openModal({
+    title: att.name || 'Attachment',
+    subtitle: `${noteTitle || 'Note'} · ${fmtBytes(Number(att.size) || 0)}`,
+    iconName: attachmentIconName(att),
+    size: 'lg',
+    body: `<div class="attachment-viewer">${preview}<div id="attachment-preview-error" class="sync-error" role="alert" hidden></div></div>`,
+    footer: `<button class="btn" data-close>Close</button>
+      <button class="btn btn-primary" data-download-modal>${icon('download', 15)} Download</button>`,
+  });
+  handle.footer.querySelector('[data-close]').addEventListener('click', handle.close);
+  handle.footer.querySelector('[data-download-modal]').addEventListener('click', () => downloadAttachment(att));
+  handle.body.querySelector('img')?.addEventListener('error', () => {
+    const error = handle.body.querySelector('#attachment-preview-error');
+    if (!error) return;
+    error.hidden = false;
+    error.textContent = 'The image preview could not be loaded. Download the attachment to open it.';
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -793,6 +1079,13 @@ function htmlToMarkdown(html) {
       else if (tag === 'strong' || tag === 'b') out += `**${inner}**`;
       else if (tag === 'em' || tag === 'i') out += `*${inner}*`;
       else if (tag === 'u') out += `<u>${inner}</u>`;
+      else if (tag === 'mark') out += `==${inner}==`;
+      else if (tag === 'span' && (child.style.color || child.style.backgroundColor)) {
+        const style = [];
+        if (child.style.color) style.push(`color:${child.style.color}`);
+        if (child.style.backgroundColor) style.push(`background-color:${child.style.backgroundColor}`);
+        out += `<span style="${style.join(';')}">${inner}</span>`;
+      }
       else if (tag === 's' || tag === 'del' || tag === 'strike') out += `~~${inner}~~`;
       else if (tag === 'code') out += `\`${inner}\``;
       else if (tag === 'pre') out += `\n\`\`\`\n${child.textContent}\n\`\`\`\n`;

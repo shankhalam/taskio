@@ -6,7 +6,7 @@
 
 const VERSION = 'v2.0.1';
 // Bump the cache revision (not the app version) when shell assets change.
-const CACHE_REVISION = '2026-12-27';
+const CACHE_REVISION = '2026-12-28';
 const STATIC_CACHE = `taskio-static-${VERSION}-${CACHE_REVISION}`;
 const RUNTIME_CACHE = `taskio-runtime-${VERSION}-${CACHE_REVISION}`;
 

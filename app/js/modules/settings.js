@@ -21,7 +21,7 @@ import {
 } from '../core/news.js';
 import { hasBrowserTranslator } from '../core/translate.js';
 import {
-  SYNC_PROVIDERS, SYNC_STRATEGIES, getSyncState, onSyncStatus, syncNow, beginOAuth,
+  SYNC_PROVIDERS, SYNC_STRATEGIES, SYNC_FOLDER_NAME, getSyncState, onSyncStatus, syncNow, beginOAuth,
   disconnectProvider, setOfflineMode, setOnlineMode, getProviderConfig,
   defaultRedirectUri, isProviderConnected, saveStoredClientSecret,
 } from '../core/sync.js';
@@ -37,8 +37,11 @@ const SECTIONS = [
   { id: 'sync', label: 'Cloud sync', icon: 'cloud' },
   { id: 'data', label: 'Storage & data', icon: 'hard-drive' },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard' },
+  { id: 'support', label: 'Support Taskio', icon: 'coffee' },
   { id: 'about', label: 'About Taskio', icon: 'info' },
 ];
+
+const BUY_ME_A_COFFEE_URL = 'https://www.buymeacoffee.com/shankhalam';
 
 const THEMES = [
   { id: 'light', label: 'Light' },
@@ -130,6 +133,74 @@ function permissionLabel() {
   if (permission === 'granted') return 'Allowed';
   if (permission === 'denied') return 'Blocked in browser settings';
   return 'Not requested yet';
+}
+
+/* -------------------------------------------------------------------------- */
+/* Provider sign-in setup                                                      */
+/* -------------------------------------------------------------------------- */
+
+function openProviderSetup(providerId, afterSave = null) {
+  const provider = SYNC_PROVIDERS[providerId];
+  if (!provider) return;
+  const config = getProviderConfig(providerId) || {};
+  const handle = openModal({
+    title: `Connect ${provider.label}`,
+    subtitle: 'Add your own provider app details once, then sign in. Taskio stores them only on this device.',
+    size: 'md',
+    iconName: provider.icon,
+    body: `<div class="stack-sm">
+      <p class="muted" style="font-size:12px;line-height:1.65">${escapeHtml(provider.setupHint)}</p>
+      <div class="field"><label for="sync-setup-client-id">OAuth client ID *</label><input class="input" id="sync-setup-client-id" value="${escapeHtml(config.clientId || '')}" placeholder="Paste your client ID" autocomplete="off" /></div>
+      ${provider.secretOptional
+        ? `<div class="field"><label for="sync-setup-secret">Client secret *</label><input class="input" id="sync-setup-secret" type="password" value="${escapeHtml(config.clientSecret || '')}" placeholder="Required for Google web clients; stored on this device only" autocomplete="off" /></div>`
+        : `<div class="field"><label for="sync-setup-secret">Client secret</label><input class="input" id="sync-setup-secret" value="Not required for ${escapeHtml(provider.label)} (PKCE)" disabled /></div>`}
+      <div class="field"><label for="sync-setup-redirect">Redirect URI</label><input class="input" id="sync-setup-redirect" value="${escapeHtml(config.redirectUri || defaultRedirectUri())}" autocomplete="off" /><span class="hint">${escapeHtml(provider.redirectHint)}</span></div>
+      <div class="sync-setup" style="margin-top:0">
+        <span class="tiny subtle" style="line-height:1.65">Taskio automatically creates a dedicated <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder in ${escapeHtml(provider.dataFolder)} for your sync database. When Online Mode is on, that online folder is the primary copy and the local database is used whenever you are offline.</span>
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <a class="btn btn-sm" href="${escapeHtml(provider.consoleUrl)}" target="_blank" rel="noopener noreferrer">${icon('external-link', 13)} Open provider console</a>
+      </div>
+      <div class="sync-error" id="sync-setup-error" role="alert" hidden></div>
+    </div>`,
+    footer: '<button class="btn" data-close>Cancel</button><button class="btn btn-primary" data-continue>Continue to sign in</button>',
+  });
+  const errorEl = handle.modal.querySelector('#sync-setup-error');
+  const fail = (message, focusId) => {
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+    if (focusId) handle.modal.querySelector(`#${focusId}`)?.focus();
+  };
+  handle.footer.querySelector('[data-close]').addEventListener('click', handle.close);
+  handle.footer.querySelector('[data-continue]').addEventListener('click', async () => {
+    const clientId = handle.modal.querySelector('#sync-setup-client-id')?.value.trim() || '';
+    const clientSecret = provider.secretOptional
+      ? (handle.modal.querySelector('#sync-setup-secret')?.value.trim() || '')
+      : '';
+    const redirectUri = handle.modal.querySelector('#sync-setup-redirect')?.value.trim() || defaultRedirectUri();
+    if (!clientId) { fail('Enter the OAuth client ID from your provider app.', 'sync-setup-client-id'); return; }
+    if (providerId === 'google-drive' && !clientSecret) {
+      fail('Google web OAuth clients require the client secret for the token exchange.', 'sync-setup-secret');
+      return;
+    }
+    if (!/^https?:\/\//i.test(redirectUri)) { fail('The redirect URI must be an http(s) URL.', 'sync-setup-redirect'); return; }
+    const button = handle.footer.querySelector('[data-continue]');
+    button.disabled = true;
+    try {
+      saveStoredClientSecret(providerId, clientSecret);
+      await store.saveSettings({
+        syncConfigs: { ...(store.setting('syncConfigs') || {}), [providerId]: { clientId, redirectUri } },
+      });
+      errorEl.hidden = true;
+      handle.close();
+      afterSave?.();
+      toast(`Redirecting to ${provider.label} to sign in…`, { type: 'info', duration: 2500 });
+      await beginOAuth(providerId, { clientId, clientSecret, redirectUri });
+    } catch (error) {
+      button.disabled = false;
+      fail(error?.message || 'Could not start the sign-in flow.');
+    }
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -362,22 +433,34 @@ export async function renderSettings(view, ctx) {
       settingsState.syncProvider = providerId;
       const provider = SYNC_PROVIDERS[providerId] || SYNC_PROVIDERS['google-drive'];
       const config = getProviderConfig(provider.id) || {};
+      const hasCredentials = Boolean(config.clientId && (!provider.secretOptional || config.clientSecret));
       const connected = Boolean(state.providerId && isProviderConnected(state.providerId));
       const activeProvider = state.providerId ? SYNC_PROVIDERS[state.providerId] : null;
-      const statusLabel = state.mode !== 'online' ? 'Offline Mode' : connected ? 'Online Mode' : 'Online Mode · not connected';
+      const online = state.online !== false;
+      const statusLabel = state.mode !== 'online'
+        ? 'Offline Mode'
+        : !connected
+          ? 'Online Mode · not connected'
+          : online
+            ? 'Online Mode · connected'
+            : 'Online Mode · offline (local fallback)';
       const lastResult = state.lastResult;
       const resultLine = lastResult && !state.lastError
         ? `Last sync: ${Number(lastResult.added) || 0} added, ${Number(lastResult.updated) || 0} updated${Number(lastResult.removed) ? `, ${Number(lastResult.removed)} removed` : ''}${Number(lastResult.conflicts) ? `, ${Number(lastResult.conflicts)} conflict${Number(lastResult.conflicts) === 1 ? '' : 's'} resolved` : ''}${lastResult.pushed === false ? ' · already up to date' : ''}.`
         : '';
       return `<section class="settings-section is-active">
         <h2>Cloud sync <span class="badge badge-neutral">Optional</span></h2>
-        <p>Taskio is offline-first. By default everything stays on this device. You can optionally connect your own cloud storage account to sync between devices.</p>
+        <p>Taskio is offline-first. By default everything stays on this device. In Online Mode, your private <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder becomes the primary copy and the local database is kept as an automatic offline fallback.</p>
         <div class="card card-pad">
           <div class="sync-hero">
             <span class="brand-mark" style="width:40px;height:40px">${icon('cloud', 22)}</span>
             <div style="flex:1;min-width:200px">
               <strong style="display:block;font-size:13.5px">${state.mode === 'online' ? 'Online Mode' : 'Offline Mode'}</strong>
-              <span class="tiny subtle">${state.mode === 'online' ? 'Changes sync to your connected provider when online.' : 'No sync requests are made. Local data stays untouched.'}</span>
+              <span class="tiny subtle">${state.mode === 'online'
+                ? (connected
+                  ? (online ? 'Your online Taskio folder is the primary copy. Changes sync automatically.' : 'You are offline — using the local database until you reconnect.')
+                  : 'Sign in to a provider to start syncing.')
+                : 'No sync requests are made. Local data stays untouched.'}</span>
             </div>
             <div class="segmented" role="tablist" aria-label="Sync mode">
               <button data-sync-mode="offline" class="${state.mode !== 'online' ? 'is-active' : ''}" role="tab" aria-selected="${state.mode !== 'online'}">${icon('cloud-off', 14)} Offline</button>
@@ -387,9 +470,11 @@ export async function renderSettings(view, ctx) {
           <dl class="sync-status-grid">
             <div class="sync-status-tile"><dt>Status</dt><dd>${escapeHtml(statusLabel)}</dd></div>
             <div class="sync-status-tile"><dt>Provider</dt><dd>${activeProvider ? escapeHtml(activeProvider.label) : 'Not connected'}</dd></div>
+            <div class="sync-status-tile"><dt>Data folder</dt><dd>${escapeHtml(SYNC_FOLDER_NAME)}/</dd></div>
             <div class="sync-status-tile"><dt>Last sync</dt><dd>${state.lastSyncAt ? escapeHtml(fmtRelative(state.lastSyncAt)) : 'Never'}</dd></div>
             <div class="sync-status-tile"><dt>Pending changes</dt><dd>${state.pending ? `<span class="sync-pending">${icon('clock', 13)} ${Number(state.pendingCount) || 1} waiting</span>` : 'None'}</dd></div>
           </dl>
+          ${state.mode === 'online' && !online ? `<div class="sync-fallback" role="status">${icon('cloud-off', 14)} You’re offline. Taskio is using the local database as a fallback; changes are saved locally and will sync to your Taskio folder when you reconnect.</div>` : ''}
           ${state.lastError ? `<div class="sync-error" role="alert">${icon('alert', 14)} ${escapeHtml(state.lastError)}</div>` : ''}
           ${resultLine ? `<p class="tiny subtle" style="margin-top:10px">${escapeHtml(resultLine)}</p>` : ''}
           <div class="sync-actions">
@@ -400,35 +485,37 @@ export async function renderSettings(view, ctx) {
               <span class="switch"><input type="checkbox" data-sync-pref="auto" ${state.auto ? 'checked' : ''} aria-label="Auto-sync when online" /><span class="track"></span></span>
             </label>
           </div>
-          <p class="sync-mode-note">${icon('shield-check', 13)} Disconnecting or switching to Offline Mode never deletes local data. Changes made offline are queued and merged the next time you sync. OAuth tokens and client secrets stay in this browser’s local storage only and are never included in backups or sync snapshots.</p>
+          <p class="sync-mode-note">${icon('shield-check', 13)} Online Mode uses your <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder as primary and the local database as an offline fallback. Disconnecting or switching to Offline Mode never deletes local data. Changes made offline are queued and merged the next time you sync. OAuth tokens and client secrets stay in this browser’s local storage only and are never included in backups or sync snapshots.</p>
         </div>
         <div class="card card-pad" style="margin-top:16px">
           <h3 style="font-size:13px;margin-bottom:4px">Provider</h3>
-          <p class="muted" style="font-size:12px;line-height:1.6">Sync uses each provider’s official API with OAuth 2.0 + PKCE and a private app folder. No Taskio server is involved — you supply your own provider app client ID.</p>
-          <div class="sync-provider-grid" role="radiogroup" aria-label="Cloud provider">
+          <p class="muted" style="font-size:12px;line-height:1.6">Click a provider to sign in with its official OAuth 2.0 + PKCE API. Taskio has no bundled OAuth secrets — you add your own free provider app credentials once, then Taskio remembers them on this device and creates a dedicated <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder for your data automatically.</p>
+          <div class="sync-provider-grid" aria-label="Cloud providers">
             ${Object.values(SYNC_PROVIDERS).map((item) => {
               const isConnected = state.providerId === item.id && isProviderConnected(item.id);
+              const itemConfig = getProviderConfig(item.id) || {};
+              const isConfigured = Boolean(itemConfig.clientId && (!item.secretOptional || itemConfig.clientSecret));
               const selected = item.id === provider.id;
-              return `<button class="sync-provider ${selected ? 'is-active' : ''}" data-sync-provider="${escapeHtml(item.id)}" role="radio" aria-checked="${selected}">
+              return `<button type="button" class="sync-provider ${selected ? 'is-active' : ''}" data-sync-provider="${escapeHtml(item.id)}" title="Sign in with ${escapeHtml(item.label)}">
                 <span class="sp-icon">${icon(item.icon, 18)}</span>
-                <span style="min-width:0"><strong>${escapeHtml(item.label)}</strong><span>${isConnected ? 'Connected' : 'Not connected'}</span></span>
+                <span style="min-width:0"><strong>${escapeHtml(item.label)}</strong><span>${isConnected ? 'Connected · click to sign in again' : isConfigured ? 'Ready · click to sign in' : 'Click to set up & sign in'}</span></span>
                 ${isConnected ? '<span class="badge badge-success" style="margin-left:auto">Connected</span>' : ''}
               </button>`;
             }).join('')}
           </div>
           <div class="sync-setup">
-            <div><strong style="font-size:12.5px">${escapeHtml(provider.label)} setup</strong><span class="tiny subtle" style="display:block;margin-top:3px;line-height:1.6">${escapeHtml(provider.setupHint)}</span></div>
-            <div class="grid grid-2">
-              <div class="field"><label for="sync-client-id">OAuth client ID *</label><input class="input" id="sync-client-id" data-sync-config="clientId" value="${escapeHtml(config.clientId || '')}" placeholder="Paste your client ID" autocomplete="off" /></div>
-              ${provider.secretOptional
-                ? `<div class="field"><label for="sync-client-secret">Client secret *</label><input class="input" id="sync-client-secret" type="password" data-sync-config="clientSecret" value="${escapeHtml(config.clientSecret || '')}" placeholder="Stored on this device only" autocomplete="off" /></div>`
-                : `<div class="field"><label for="sync-client-secret">Client secret</label><input class="input" id="sync-client-secret" type="password" value="Not required for ${escapeHtml(provider.label)} (PKCE)" disabled /></div>`}
+            <div class="row-between" style="gap:10px;flex-wrap:wrap">
+              <div>
+                <strong style="font-size:12.5px">${escapeHtml(provider.label)}</strong>
+                <span class="tiny subtle" style="display:block;margin-top:3px;line-height:1.6">Dedicated folder: <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> in ${escapeHtml(provider.dataFolder)} — created automatically on first sync.</span>
+              </div>
             </div>
-            <div class="field"><label for="sync-redirect">Redirect URI</label><input class="input" id="sync-redirect" data-sync-config="redirectUri" value="${escapeHtml(config.redirectUri || defaultRedirectUri())}" autocomplete="off" /><span class="hint">${escapeHtml(provider.redirectHint)}</span></div>
-            <div class="sync-actions" style="margin-top:2px">
-              <button class="btn btn-primary btn-sm" data-sync-action="connect">${icon('cloud', 14)} ${connected && state.providerId === provider.id ? 'Reconnect' : 'Save & connect'} ${escapeHtml(provider.label)}</button>
+            <div class="sync-actions" style="margin-top:0">
+              <button class="btn btn-primary btn-sm" data-sync-action="connect">${icon('cloud', 14)} ${connected && state.providerId === provider.id ? 'Reconnect' : 'Connect'} ${escapeHtml(provider.label)}</button>
+              <button class="btn btn-sm" data-sync-action="edit-setup">${icon('settings', 14)} App credentials</button>
               <a class="btn btn-sm" href="${escapeHtml(provider.consoleUrl)}" target="_blank" rel="noopener noreferrer">${icon('external-link', 13)} Provider console</a>
             </div>
+            <p class="hint" style="margin:0">${hasCredentials ? 'OAuth app credentials are saved on this device. Click the provider or Connect to sign in.' : 'No OAuth app credentials saved yet. Click the provider or Connect to add them once, then continue to sign in.'}${config.clientId ? ` Redirect URI: <code>${escapeHtml(config.redirectUri || defaultRedirectUri())}</code>` : ''}</p>
           </div>
         </div>
         <div class="card card-pad" style="margin-top:16px">
@@ -461,6 +548,31 @@ export async function renderSettings(view, ctx) {
           <h3 style="font-size:13px;margin-bottom:6px">Maintenance</h3>
           ${row('Activity log', `${store.all('activity').length} recent entries are kept locally.`, '<button class="btn btn-sm" data-action="clear-activity">Clear log</button>')}
           ${row('Reset Taskio', 'Delete every record on this device. This cannot be undone.', '<button class="btn btn-sm btn-danger-soft" data-action="reset-app">Reset all data</button>')}
+        </div>
+      </section>`;
+    }
+
+    if (section === 'support') {
+      return `<section class="settings-section is-active">
+        <h2>Support Taskio</h2>
+        <p>Taskio is free, open source and has no telemetry or ads. If it helps your day, you can buy the developer a coffee.</p>
+        <div class="card card-pad coffee-card">
+          <div class="coffee-hero">
+            <span class="coffee-icon">${icon('coffee', 28)}</span>
+            <div class="coffee-copy">
+              <h3>Buy me a coffee</h3>
+              <p>Support ongoing development, accessibility fixes and new offline features. Contributions are completely optional — every feature of Taskio stays free and local-first.</p>
+            </div>
+          </div>
+          <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:16px">
+            <a class="btn btn-primary coffee-link" href="${BUY_ME_A_COFFEE_URL}" target="_blank" rel="noopener noreferrer">${icon('coffee', 16)} Buy me a coffee</a>
+            <a class="btn" href="https://github.com/shankhalam/taskio" target="_blank" rel="noopener noreferrer">${icon('external-link', 15)} View source on GitHub</a>
+          </div>
+          <p class="hint" style="margin-top:12px">The link opens buymeacoffee.com in a new tab. Taskio never sends any payment or personal data itself.</p>
+        </div>
+        <div class="card card-pad" style="margin-top:16px">
+          <h3 style="font-size:13px;margin-bottom:6px">Other ways to help</h3>
+          <p class="muted" style="font-size:12px;line-height:1.7">Star the repository, report issues with clear reproduction steps, improve documentation, or share Taskio with someone who needs a private offline workspace.</p>
         </div>
       </section>`;
     }
@@ -501,6 +613,7 @@ export async function renderSettings(view, ctx) {
           <button class="btn btn-sm" data-action="check-update">${icon('refresh', 14)} Check for updates</button>
           <button class="btn btn-sm" data-action="install-app" id="install-app-btn" ${window.__taskioInstallPrompt ? '' : 'hidden'}>${icon('download', 14)} Install app</button>
           <button class="btn btn-sm" data-action="show-privacy">${icon('shield', 14)} Privacy details</button>
+          <a class="btn btn-sm" href="${BUY_ME_A_COFFEE_URL}" target="_blank" rel="noopener noreferrer">${icon('coffee', 14)} Buy me a coffee</a>
         </div>
       </div>
       <div class="card card-pad" style="margin-top:16px">
@@ -686,6 +799,28 @@ export async function renderSettings(view, ctx) {
       settingsState.syncUnsub?.();
       settingsState.syncUnsub = onSyncStatus(() => rerender());
 
+      const startProviderLogin = async (providerId) => {
+        const provider = SYNC_PROVIDERS[providerId];
+        if (!provider) return;
+        const config = getProviderConfig(providerId) || {};
+        const hasCredentials = Boolean(config.clientId && (!provider.secretOptional || config.clientSecret));
+        if (!hasCredentials) {
+          openProviderSetup(providerId, rerender);
+          return;
+        }
+        try {
+          toast(`Redirecting to ${provider.label} to sign in…`, { type: 'info', duration: 2500 });
+          await beginOAuth(providerId, {
+            clientId: config.clientId,
+            clientSecret: config.clientSecret || '',
+            redirectUri: config.redirectUri || defaultRedirectUri(),
+          });
+        } catch (error) {
+          if (/secret/i.test(error?.message || '')) openProviderSetup(providerId, rerender);
+          else toastError(error, 'Could not start the sign-in flow.');
+        }
+      };
+
       content.querySelectorAll('[data-sync-mode]').forEach((button) => {
         button.addEventListener('click', async () => {
           try {
@@ -698,12 +833,13 @@ export async function renderSettings(view, ctx) {
             const current = getSyncState();
             const activeId = current.providerId || settingsState.syncProvider;
             if (!activeId || !isProviderConnected(activeId)) {
-              toast('Save your OAuth details and connect a provider before switching to Online Mode.', { type: 'warning' });
-              content.querySelector('#sync-client-id')?.focus();
+              toast('Sign in to a cloud provider to enable Online Mode.', { type: 'info' });
+              startProviderLogin(settingsState.syncProvider || activeId || 'google-drive');
               return;
             }
             await setOnlineMode(activeId);
-            toast('Online Mode enabled. Use Sync now or let auto-sync run.', { type: 'success' });
+            toast('Online Mode enabled. Your Taskio folder is now the primary copy.', { type: 'success' });
+            syncNow().then(() => rerender()).catch(() => {});
             rerender();
           } catch (error) {
             toastError(error, 'Could not change the sync mode.');
@@ -714,25 +850,16 @@ export async function renderSettings(view, ctx) {
       content.querySelectorAll('[data-sync-provider]').forEach((button) => {
         button.addEventListener('click', () => {
           settingsState.syncProvider = button.dataset.syncProvider;
-          rerender();
+          startProviderLogin(button.dataset.syncProvider);
         });
       });
 
-      content.querySelectorAll('[data-sync-config]').forEach((control) => {
-        control.addEventListener('change', async () => {
-          const providerId = settingsState.syncProvider;
-          if (!providerId || !SYNC_PROVIDERS[providerId]) return;
-          if (control.dataset.syncConfig === 'clientSecret') {
-            saveStoredClientSecret(providerId, control.value.trim());
-            return;
-          }
-          const configs = { ...(store.setting('syncConfigs') || {}) };
-          configs[providerId] = {
-            ...(configs[providerId] || {}),
-            [control.dataset.syncConfig]: control.value.trim(),
-          };
-          await store.saveSettings({ syncConfigs: configs });
-        });
+      content.querySelector('[data-sync-action="connect"]')?.addEventListener('click', () => {
+        startProviderLogin(settingsState.syncProvider);
+      });
+
+      content.querySelector('[data-sync-action="edit-setup"]')?.addEventListener('click', () => {
+        openProviderSetup(settingsState.syncProvider, rerender);
       });
 
       content.querySelector('[data-sync-pref="auto"]')?.addEventListener('change', async (event) => {
@@ -745,42 +872,12 @@ export async function renderSettings(view, ctx) {
         toast('Conflict preference saved.', { type: 'info', duration: 1800 });
       });
 
-      content.querySelector('[data-sync-action="connect"]')?.addEventListener('click', async () => {
-        const providerId = settingsState.syncProvider;
-        if (!providerId || !SYNC_PROVIDERS[providerId]) return;
-        const clientId = content.querySelector('#sync-client-id')?.value.trim() || '';
-        const clientSecret = SYNC_PROVIDERS[providerId].secretOptional
-          ? (content.querySelector('#sync-client-secret')?.value.trim() || '')
-          : '';
-        const redirectUri = content.querySelector('#sync-redirect')?.value.trim() || defaultRedirectUri();
-        if (!clientId) {
-          toast('Enter the OAuth client ID from your provider app.', { type: 'warning' });
-          content.querySelector('#sync-client-id')?.focus();
-          return;
-        }
-        if (SYNC_PROVIDERS[providerId].secretOptional && !clientSecret) {
-          toast('Add the client secret from your provider app.', { type: 'warning' });
-          content.querySelector('#sync-client-secret')?.focus();
-          return;
-        }
-        try {
-          saveStoredClientSecret(providerId, clientSecret);
-          await store.saveSettings({
-            syncConfigs: { ...(store.setting('syncConfigs') || {}), [providerId]: { clientId, redirectUri } },
-          });
-          toast(`Redirecting to ${SYNC_PROVIDERS[providerId].label} to authorise access…`, { type: 'info', duration: 2500 });
-          await beginOAuth(providerId, { clientId, clientSecret, redirectUri });
-        } catch (error) {
-          toastError(error, 'Could not start the sign-in flow.');
-        }
-      });
-
       content.querySelector('[data-sync-action="disconnect"]')?.addEventListener('click', async () => {
         const current = getSyncState();
         const label = SYNC_PROVIDERS[current.providerId]?.label || 'the provider';
         const ok = await confirmDialog({
           title: `Disconnect ${label}?`,
-          message: 'Local data stays on this device and Online Mode is turned off. Pending changes remain queued. You can reconnect at any time.',
+          message: 'Local data stays on this device and Online Mode is turned off. Your online Taskio folder is left untouched. Pending changes remain queued. You can reconnect at any time.',
           confirmText: 'Disconnect',
           danger: true,
         });

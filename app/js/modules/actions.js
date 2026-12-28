@@ -101,10 +101,10 @@ export async function renderActions(view, ctx) {
       </div>
     </div>
 
-    <div class="stat-grid" id="action-stats"></div>
+    <div class="stat-grid tracker-stats actions-stats" id="action-stats"></div>
 
-    <div class="card" style="margin-top:16px;overflow:hidden">
-      <div class="tabs" style="margin:0;padding:0 14px" id="action-tabs">
+    <div class="card tracker-shell actions-shell" style="margin-top:16px;overflow:hidden">
+      <div class="tabs tracker-tabs" style="margin:0;padding:0 14px" id="action-tabs">
         ${[
           ['active', 'Active'], ['overdue', 'Overdue'], ['completed', 'Completed'], ['all', 'All'],
         ].map(([id, label]) => `<button class="tab" data-tab="${id}">${label}<span class="count" data-count="${id}"></span></button>`).join('')}
@@ -175,35 +175,40 @@ export async function renderActions(view, ctx) {
       });
       return;
     }
-    listEl.innerHTML = `<div>${list.map(actionRow).join('')}</div>`;
+    listEl.innerHTML = `<div class="tracker-list actions-list">${list.map(actionRow).join('')}</div>`;
   };
 
   const actionRow = (action) => {
     const overdue = action.status !== 'completed' && action.due && isPast(action.due);
     const done = action.status === 'completed';
-    return `<div class="item-row ${done ? 'is-done' : ''} ${overdue ? 'is-overdue' : ''}" data-id="${action.id}">
+    const priority = PRIORITIES.includes(action.priority) ? action.priority : 'medium';
+    const status = STATUSES.some((item) => item.value === action.status) ? action.status : 'pending';
+    return `<article class="tracker-card action-card priority-${priority} status-${status} ${done ? 'is-done' : ''} ${overdue ? 'is-overdue' : ''}" data-id="${action.id}">
+      <span class="tracker-accent" aria-hidden="true"></span>
       <button class="check-circle ${done ? 'is-checked' : ''}" data-complete="${action.id}" aria-label="${done ? 'Reopen' : 'Complete'} ${escapeHtml(action.title)}">${icon('check', 12)}</button>
-      <div class="item-main">
-        <div class="item-title">
-          <button class="linklike" data-open="${action.id}">${escapeHtml(action.title)}</button>
-          ${overdue ? '<span class="badge badge-danger">Overdue</span>' : ''}
+      <div class="tracker-main">
+        <div class="tracker-title-row">
+          <button class="linklike tracker-title" data-open="${action.id}">${escapeHtml(action.title)}</button>
+          <div class="tracker-badges">
+            ${overdue ? `<span class="badge badge-danger">${icon('alert', 11)} Overdue</span>` : ''}
+            ${priorityBadge(action.priority)}
+            ${statusBadge(action.status)}
+          </div>
         </div>
-        ${action.description ? `<div class="item-desc">${escapeHtml(truncate(action.description, 130))}</div>` : ''}
-        <div class="item-meta">
+        ${action.description ? `<div class="item-desc tracker-desc">${escapeHtml(truncate(action.description, 150))}</div>` : ''}
+        <div class="item-meta tracker-meta">
           ${action.due ? `<span class="meta ${overdue ? 'overdue' : ''}">${icon('clock', 12)}${escapeHtml(fmtDate(action.due))}${overdue ? ` · ${Math.abs(dayDiff(action.due))}d late` : ''}</span>` : '<span class="meta">No due date</span>'}
           ${action.reminder ? `<span class="meta">${icon('bell', 12)}${escapeHtml(fmtDateTime(action.reminder))}</span>` : ''}
-          ${(action.labels || []).map((label) => `<span class="chip" style="height:19px;font-size:10px">${escapeHtml(label)}</span>`).join('')}
+          ${(action.labels || []).map((label) => `<span class="chip tracker-chip">${escapeHtml(label)}</span>`).join('')}
           ${action.comments?.length ? `<span class="meta">${icon('message-square', 12)}${action.comments.length}</span>` : ''}
           ${action.attachments?.length ? `<span class="meta">${icon('paperclip', 12)}${action.attachments.length}</span>` : ''}
         </div>
       </div>
-      <div class="row-actions">
-        ${priorityBadge(action.priority)}
-        ${statusBadge(action.status)}
+      <div class="row-actions tracker-actions">
         <button class="icon-btn sm" data-edit="${action.id}" aria-label="Edit action" title="Edit">${icon('edit', 15)}</button>
         <button class="icon-btn sm danger" data-delete="${action.id}" aria-label="Delete action" title="Delete">${icon('trash', 15)}</button>
       </div>
-    </div>`;
+    </article>`;
   };
 
   renderList();

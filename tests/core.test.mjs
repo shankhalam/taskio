@@ -22,10 +22,12 @@ import {
 import {
   NEWS_TOPICS, NEWS_COUNTRIES, DEFAULT_NEWS_PROXY, getNewsCountry, getNewsLanguage,
   buildFeedUrl, applyNewsProxy, canonicalUrl, dedupeNews, sortNews, fetchNews,
-  newsCacheKey, saveNewsCache, loadNewsCache,
+  newsCacheKey, saveNewsCache, loadNewsCache, normalizeFeedUrl, customFeedCacheKey,
+  fetchCustomNews,
 } from '../app/js/core/news.js';
 import {
   TRANSLATE_LANGUAGES, languageLabel, hasBrowserTranslator, translateText, textToNoteHtml,
+  googleTranslateUrl, GOOGLE_TRANSLATE_TEXT_LIMIT, GOOGLE_TRANSLATE_API,
 } from '../app/js/core/translate.js';
 import {
   fmtDate, monthMatrix, startOfWeek, weekDays, addMonths, toISODate, parseDate,
@@ -422,6 +424,81 @@ test('fetchNews parses feeds, falls back to the proxy on CORS-style failures and
   );
 });
 
+test('custom RSS feed URLs are validated, cached separately and parsed for source switching', async () => {
+  assert.equal(normalizeFeedUrl('  https://example.com/feed.xml  '), 'https://example.com/feed.xml');
+  assert.equal(normalizeFeedUrl('http://example.com/rss'), 'http://example.com/rss');
+  assert.equal(normalizeFeedUrl('ftp://example.com/feed.xml'), '');
+  assert.equal(normalizeFeedUrl('javascript:alert(1)'), '');
+  assert.equal(normalizeFeedUrl('file:///etc/passwd'), '');
+  assert.equal(normalizeFeedUrl('not a feed'), '');
+  assert.equal(normalizeFeedUrl(''), '');
+  assert.equal(customFeedCacheKey('feed-1'), 'taskio:news-cache:custom:feed-1');
+  assert.equal(newsCacheKey('IN', 'en', 'feed-1'), 'taskio:news-cache:custom:feed-1');
+
+  let calls = 0;
+  const direct = await fetchCustomNews({
+    feed: { id: 'custom-1', name: 'My Daily', url: 'https://example.com/feed.xml' },
+    fetchImpl: async (url) => {
+      calls += 1;
+      assert.equal(url, 'https://example.com/feed.xml');
+      return {
+        ok: true,
+        status: 200,
+        text: async () => rssFeed([{
+          title: 'Custom feed story',
+          link: 'https://example.com/story-1?utm_source=feed',
+          date: 'Sun, 27 Dec 2026 09:00:00 GMT',
+          description: '<p>Custom summary</p>',
+          source: 'Example Source',
+        }]),
+      };
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(direct.usedProxy, false);
+  assert.equal(direct.source.name, 'My Daily');
+  assert.equal(direct.source.url, 'https://example.com/feed.xml');
+  assert.equal(direct.items.length, 1);
+  assert.equal(direct.items[0].title, 'Custom feed story');
+  assert.equal(direct.items[0].source, 'Example Source');
+  assert.equal(direct.items[0].topic, 'top');
+
+  const proxied = await fetchCustomNews({
+    feed: { id: 'custom-2', url: 'https://blocked.example/rss' },
+    proxy: 'https://proxy.example/raw?url={url}',
+    fetchImpl: async (url) => {
+      if (String(url).startsWith('https://blocked.example/')) throw new Error('Blocked by CORS');
+      return {
+        ok: true,
+        status: 200,
+        text: async () => rssFeed([{
+          title: 'Relayed story',
+          link: 'https://blocked.example/story',
+          date: 'Sun, 27 Dec 2026 10:00:00 GMT',
+          description: '<p>Relayed</p>',
+        }]),
+      };
+    },
+  });
+  assert.equal(proxied.usedProxy, true);
+  assert.equal(proxied.source.name, 'blocked.example', 'unnamed feeds fall back to the hostname');
+  assert.equal(proxied.items[0].title, 'Relayed story');
+
+  let fetched = false;
+  await assert.rejects(
+    () => fetchCustomNews({ feed: { url: 'javascript:alert(1)' }, fetchImpl: async () => { fetched = true; } }),
+    /valid http\(s\) RSS feed URL/i
+  );
+  assert.equal(fetched, false, 'unsafe feed URLs are rejected before any request');
+
+  saveNewsCache('custom', 'rss', { fetchedAt: '2026-12-27T10:00:00.000Z', items: direct.items }, 'custom-1');
+  const cached = loadNewsCache('custom', 'rss', 'custom-1');
+  assert.equal(cached.items.length, 1);
+  assert.equal(cached.stale, true);
+  assert.equal(loadNewsCache('ZZ', 'xx'), null, 'custom feed cache does not collide with the edition cache');
+  memoryStorage.removeItem(customFeedCacheKey('custom-1'));
+});
+
 test('newspaper reader extracts only the article heading and body blocks', () => {
   const html = `<!doctype html><html><head>
     <title>City opens new library - Daily Local</title>
@@ -549,6 +626,50 @@ test('translation uses a configured LibreTranslate-compatible endpoint only when
     await assert.rejects(
       () => translateText('Hello', { target: 'hi', endpoint: 'not a url' }),
       /not a valid URL/i
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Google Translate opens a language-aware link and translates through the public endpoint', async () => {
+  const link = googleTranslateUrl('Hello world & friends', { source: 'en', target: 'ml' });
+  const parsed = new URL(link);
+  assert.equal(parsed.origin + parsed.pathname, 'https://translate.google.com/');
+  assert.equal(parsed.searchParams.get('sl'), 'en');
+  assert.equal(parsed.searchParams.get('tl'), 'ml');
+  assert.equal(parsed.searchParams.get('text'), 'Hello world & friends');
+  assert.equal(parsed.searchParams.get('op'), 'translate');
+  assert.equal(new URL(googleTranslateUrl('', { target: 'hi' })).searchParams.get('sl'), 'auto');
+  const longLink = new URL(googleTranslateUrl('a'.repeat(GOOGLE_TRANSLATE_TEXT_LIMIT + 250), { target: 'hi' }));
+  assert.equal(longLink.searchParams.get('text').length, GOOGLE_TRANSLATE_TEXT_LIMIT);
+
+  delete globalThis.Translator;
+  delete globalThis.translation;
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return { ok: true, status: 200, json: async () => [[['नमस्ते', 'Hello', null, null, 10]], null, 'en'] };
+  };
+  try {
+    const result = await translateText('Hello', { target: 'hi', provider: 'google' });
+    assert.equal(result.provider, 'google');
+    assert.equal(result.text, 'नमस्ते');
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].url.startsWith(`${GOOGLE_TRANSLATE_API}?`));
+    const request = new URL(calls[0].url);
+    assert.equal(request.searchParams.get('client'), 'gtx');
+    assert.equal(request.searchParams.get('sl'), 'auto');
+    assert.equal(request.searchParams.get('tl'), 'hi');
+    assert.equal(request.searchParams.get('q'), 'Hello');
+
+    globalThis.fetch = async () => ({
+      ok: false, status: 429, json: async () => ({ error: { message: 'Too many requests' } }),
+    });
+    await assert.rejects(
+      () => translateText('Hello', { target: 'hi', provider: 'google' }),
+      /Google Translate could not translate the text \(Too many requests\)/i
     );
   } finally {
     globalThis.fetch = originalFetch;
@@ -811,10 +932,61 @@ test('default sync state is offline with no provider connected', () => {
   assert.equal(state.providerId, '');
   assert.equal(state.connected, false);
   assert.equal(state.pending, false);
+  assert.equal(state.folder, 'Taskio');
+  assert.equal(state.localFallback, false);
   // Offline mode is the default in store settings too.
   assert.equal(store.setting('syncMode'), 'offline');
   assert.equal(store.setting('syncAuto'), true);
   assert.equal(store.setting('syncConflict'), 'newest');
+});
+
+test('sync providers each create a dedicated Taskio folder and online mode falls back when offline', () => {
+  assert.equal(sync.SYNC_FOLDER_NAME, 'Taskio');
+  assert.equal(sync.SYNC_FILE_NAME, 'taskio-sync.json');
+  for (const provider of Object.values(sync.SYNC_PROVIDERS)) {
+    assert.match(provider.dataFolder, /Taskio/, `${provider.id} should document the dedicated Taskio folder`);
+    assert.equal(provider.requiresSecret, false, 'no OAuth client secrets are bundled or required for PKCE providers');
+  }
+  assert.equal(sync.SYNC_PROVIDERS['google-drive'].secretOptional, true, 'Google web OAuth clients can supply a client secret');
+  assert.equal(sync.SYNC_PROVIDERS.onedrive.secretOptional, false);
+  assert.equal(sync.SYNC_PROVIDERS.dropbox.secretOptional, false);
+
+  const originalSettings = store.settings;
+  const navDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'navigator', { value: { onLine: false, language: 'en' }, configurable: true });
+    store.settings = { ...store.settings, syncMode: 'online', syncProvider: '' };
+    const fallbackState = sync.getSyncState();
+    assert.equal(fallbackState.mode, 'online');
+    assert.equal(fallbackState.online, false);
+    assert.equal(fallbackState.folder, 'Taskio');
+    assert.equal(fallbackState.localFallback, true, 'Online Mode uses local fallback while offline');
+  } finally {
+    store.settings = originalSettings;
+    if (navDescriptor) Object.defineProperty(globalThis, 'navigator', navDescriptor);
+    else delete globalThis.navigator;
+  }
+});
+
+test('last opened folders are remembered per module with safe fallbacks', async () => {
+  const originalSettings = store.settings;
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  try {
+    store.settings = { ...store.settings, lastFolders: {} };
+    assert.equal(store.lastFolder('notes', 'fallback'), 'fallback');
+    store.setLastFolder('notes', 'Work');
+    store.setLastFolder('bookmarks', 'Reading');
+    assert.equal(store.lastFolder('notes', ''), 'Work');
+    assert.equal(store.lastFolder('bookmarks', ''), 'Reading');
+    assert.equal(store.lastFolder('passwords', 'all'), 'all');
+    store.setLastFolder('notes', '');
+    assert.equal(store.lastFolder('notes', 'fallback'), 'fallback', 'clearing restores the fallback');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  } finally {
+    store.settings = originalSettings;
+    console.warn = originalWarn;
+  }
 });
 
 /* ========================================================================== */
@@ -919,6 +1091,13 @@ test('notes sanitizer allows safe formatting styles and strips scripts/unsafe CS
   assert.ok(!blocked.includes('javascript:'));
   assert.ok(!blocked.includes('url('));
   assert.ok(blocked.includes('color: red'));
+
+  const formatting = sanitizeHtml('<p><span style="color: #123456; position: fixed">Coloured</span> <mark style="background-color: #ffe58a">highlighted</mark></p><hr><script>alert(1)</script>');
+  assert.ok(formatting.includes('color: #123456'));
+  assert.ok(formatting.includes('background-color: #ffe58a'));
+  assert.ok(formatting.includes('<hr>'));
+  assert.ok(!formatting.includes('position: fixed'));
+  assert.ok(!formatting.includes('<script'));
 
   const links = sanitizeHtml('<a href="javascript:alert(1)" onclick="evil()">bad</a><a href="https://example.com" target="_blank">good</a>');
   assert.ok(!links.includes('javascript:'));

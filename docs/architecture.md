@@ -26,7 +26,7 @@ app/index.html
           │     ├── qr.js         QR encoder (versions 1–10, ECC L/M/Q/H)
           │     ├── barcode.js    Code 128/39, EAN-13/8 and UPC-A encoders
           │     ├── news.js       RSS catalogue, fetch, dedupe, offline cache
-          │     ├── translate.js  Optional browser/LibreTranslate provider
+          │     ├── translate.js  Optional browser/LibreTranslate/Google translation
           │     ├── sync.js       Optional cloud sync merge engine + OAuth
           │     └── utils.js      Dates, money, strings, sanitising
           │
@@ -95,7 +95,9 @@ A `BroadcastChannel('taskio-sync')` notifies other open tabs when a collection c
 
 Taskio boots in **Offline Mode** (`syncMode: 'offline'`). `core/sync.js` listens for local collection/settings changes only to mark a pending-change flag and tombstones; it makes no network requests until you connect a provider in Online Mode and trigger or schedule a sync. Snapshots use format `taskio-cloud-sync` v1 and are merged by stable record ID and `updatedAt`, with per-record tombstones for deletions. See [cloud-sync.md](cloud-sync.md).
 
-Newspaper uses public Google News RSS feeds with a configurable text-proxy fallback and opens selected articles in an in-app reader modal that extracts and renders only the article heading and body blocks (through the desktop reader bridge on Electron and direct/CORS-relay extraction on the web). Translation uses the browser Translator API or a user-configured LibreTranslate-compatible endpoint, and Music Player plays user-selected radio streams or the official YouTube privacy-enhanced embed, keeping the player mounted in a tiny transparent hidden area behind a compact Taskio Ads panel. These modules only contact third-party services when opened/used or when the user presses Translate. They never upload local user records.
+Newspaper uses public Google News RSS feeds plus user-added custom RSS/Atom feeds (each with its own offline cache), with a configurable text-proxy fallback and an in-app reader modal that extracts and renders only the article heading and body blocks (through the desktop reader bridge on Electron and direct/CORS-relay extraction on the web). Translation uses the browser Translator API, a user-configured LibreTranslate-compatible endpoint, or Google Translate (inside the note or opened in a new tab). Music Player plays user-selected radio streams or the official YouTube privacy-enhanced embed, which stays mounted in a tiny transparent hidden area behind a compact Taskio Ads panel, while radio stations and YouTube URLs are listed as cards below the player. These modules only contact third-party services when opened/used or when the user presses Translate. They never upload local user records.
+
+Dashboard appearance (`dashboardHeroStyle`, `dashboardCardStyle`, `dashboardDensity`, `dashboardShowStats`, `dashboardShowQuickLinks`, `dashboardSpans`, `dashboardOrder`, `dashboardHidden`) and per-module last-used folders (`lastFolders`) live in settings and are device-local preferences, so sync never rewrites them; only portable settings are included in snapshots.
 
 ## Storage adapters
 

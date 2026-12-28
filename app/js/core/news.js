@@ -374,6 +374,96 @@ function parseFeedPayload(text, { topic = 'top', feedUrl = '' } = {}) {
   return parseFeedXml(trimmed, { topic, feedUrl });
 }
 
+
+/* -------------------------------------------------------------------------- */
+/* Custom RSS / Atom / JSON feeds                                              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Validate and normalise a user-supplied feed URL. Only http(s) URLs are
+ * accepted so local files and script URLs can never be requested.
+ */
+export function normalizeFeedUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (!/^https?:$/.test(parsed.protocol)) return '';
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+
+export function customFeedCacheKey(feedId) {
+  return `${CACHE_PREFIX}custom:${String(feedId || '')}`;
+}
+
+/**
+ * Fetch a user-added RSS/Atom/JSON feed. Direct requests are tried first and
+ * the configured/built-in CORS relays are used as fallback, just like the
+ * built-in Google News editions.
+ */
+export async function fetchCustomNews({
+  feed,
+  proxy = DEFAULT_NEWS_PROXY,
+  fetchImpl = fetch,
+  timeoutMs = 9000,
+} = {}) {
+  const url = normalizeFeedUrl(feed?.url);
+  if (!url) throw new Error('Enter a valid http(s) RSS feed URL.');
+  let usedProxy = false;
+  const attempts = [];
+  let directError = null;
+  try {
+    const body = await fetchText(url, { timeoutMs, fetchImpl });
+    const items = parseFeedPayload(body, { topic: 'top', feedUrl: url });
+    if (items.length) {
+      return finalizeCustomFeed(items, feed, url, { usedProxy: false });
+    }
+    directError = new Error('The feed was empty.');
+  } catch (error) {
+    directError = error;
+  }
+  let proxyError = null;
+  for (const proxied of buildNewsProxyCandidates(proxy, url)) {
+    try {
+      const body = await fetchText(proxied, { timeoutMs: Math.max(timeoutMs, 7000), fetchImpl });
+      const items = parseFeedPayload(body, { topic: 'top', feedUrl: url });
+      if (items.length) {
+        usedProxy = true;
+        return finalizeCustomFeed(items, feed, url, { usedProxy });
+      }
+      if (!proxyError) proxyError = new Error('The news proxy returned an empty feed.');
+    } catch (error) {
+      if (!proxyError) proxyError = error;
+    }
+  }
+  const detail = proxyError?.message || directError?.message || '';
+  throw new Error(detail
+    ? `Could not load this RSS feed (${detail}). Check the URL or the news proxy in Settings.`
+    : 'Could not load this RSS feed.');
+}
+
+function finalizeCustomFeed(items, feed, url, { usedProxy }) {
+  const name = String(feed?.name || '').trim() || (() => {
+    try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'Custom feed'; }
+  })();
+  const stamped = sortNews(dedupeNews(items.map((item) => ({
+    ...item,
+    source: item.source && item.source !== 'Google News' ? item.source : name,
+    topic: 'top',
+  })))).slice(0, 90);
+  return {
+    items: stamped,
+    fetchedAt: new Date().toISOString(),
+    usedProxy: Boolean(usedProxy),
+    failedTopics: [],
+    source: { id: feed?.id || 'custom', name, url },
+    edition: { country: 'custom', language: 'rss' },
+  };
+}
+
 /* -------------------------------------------------------------------------- */
 /* Deduplication & sorting                                                     */
 /* -------------------------------------------------------------------------- */
@@ -523,27 +613,28 @@ export async function fetchNews({
 const CACHE_PREFIX = 'taskio:news-cache:';
 const CACHE_LIMIT = 60;
 
-export function newsCacheKey(country, language) {
+export function newsCacheKey(country, language, sourceKey = '') {
+  if (sourceKey) return `${CACHE_PREFIX}custom:${sourceKey}`;
   return `${CACHE_PREFIX}${country}:${language}`;
 }
 
-export function saveNewsCache(country, language, payload) {
+export function saveNewsCache(country, language, payload, sourceKey = '') {
   try {
     const trimmed = {
       fetchedAt: payload.fetchedAt,
       usedProxy: Boolean(payload.usedProxy),
       items: (payload.items || []).slice(0, CACHE_LIMIT),
     };
-    localStorage.setItem(newsCacheKey(country, language), JSON.stringify(trimmed));
+    localStorage.setItem(newsCacheKey(country, language, sourceKey), JSON.stringify(trimmed));
     return true;
   } catch {
     return false;
   }
 }
 
-export function loadNewsCache(country, language) {
+export function loadNewsCache(country, language, sourceKey = '') {
   try {
-    const raw = localStorage.getItem(newsCacheKey(country, language));
+    const raw = localStorage.getItem(newsCacheKey(country, language, sourceKey));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.items)) return null;

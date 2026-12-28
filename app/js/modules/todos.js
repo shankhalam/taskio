@@ -96,10 +96,10 @@ export async function renderTodos(view, ctx) {
       </div>
     </div>
 
-    <div class="stat-grid" id="todo-stats"></div>
+    <div class="stat-grid tracker-stats todos-stats" id="todo-stats"></div>
 
-    <div class="card" style="margin-top:16px;overflow:hidden">
-      <div class="tabs" style="margin:0;padding:0 14px" id="todo-tabs">
+    <div class="card tracker-shell todos-shell" style="margin-top:16px;overflow:hidden">
+      <div class="tabs tracker-tabs" style="margin:0;padding:0 14px" id="todo-tabs">
         ${[['today', 'Today'], ['upcoming', 'Upcoming'], ['overdue', 'Overdue'], ['all', 'All open'], ['completed', 'Completed']]
           .map(([id, label]) => `<button class="tab" data-tab="${id}">${label}<span class="count" data-count="${id}"></span></button>`).join('')}
       </div>
@@ -154,27 +154,36 @@ export async function renderTodos(view, ctx) {
     const list = listOf(task.listId);
     const totalSubs = task.subtasks?.length || 0;
     const doneSubs = task.subtasks?.filter((s) => s.done).length || 0;
-    return `<div class="item-row ${task.completed ? 'is-done' : ''} ${overdue ? 'is-overdue' : ''}">
-      <button class="check-circle ${task.completed ? 'is-checked' : ''}" data-complete="${task.id}" aria-label="${task.completed ? 'Reopen' : 'Complete'} ${escapeHtml(task.title)}">${icon('check', 12)}</button>
-      <div class="item-main">
-        <div class="item-title">
-          <button class="linklike" data-edit="${task.id}">${escapeHtml(task.title)}</button>
-          ${task.recurring && task.recurring !== 'none' ? `<span class="subtle" title="Recurring ${task.recurring}">${icon('repeat', 12)}</span>` : ''}
+    const priority = PRIORITIES.includes(task.priority) ? task.priority : 'medium';
+    const subPercent = totalSubs ? Math.round((doneSubs / totalSubs) * 100) : 0;
+    const listColor = list?.color || 'var(--accent)';
+    return `<article class="tracker-card todo-card priority-${priority} ${task.completed ? 'is-done' : ''} ${overdue ? 'is-overdue' : ''}" style="--list-color:${escapeHtml(listColor)}">
+      <span class="todo-stripe" aria-hidden="true"></span>
+      <button class="check-circle todo-check ${task.completed ? 'is-checked' : ''}" data-complete="${task.id}" aria-label="${task.completed ? 'Reopen' : 'Complete'} ${escapeHtml(task.title)}">${icon('check', 12)}</button>
+      <div class="tracker-main">
+        <div class="tracker-title-row">
+          <button class="linklike tracker-title" data-edit="${task.id}">${escapeHtml(task.title)}</button>
+          <div class="tracker-badges">
+            ${task.recurring && task.recurring !== 'none' ? `<span class="tracker-repeat" title="Recurring ${escapeHtml(task.recurring)}">${icon('repeat', 12)}</span>` : ''}
+            ${priorityBadge(task.priority)}
+          </div>
         </div>
-        ${task.description ? `<div class="item-desc">${escapeHtml(truncate(task.description, 120))}</div>` : ''}
-        <div class="item-meta">
+        ${task.description ? `<div class="item-desc tracker-desc">${escapeHtml(truncate(task.description, 140))}</div>` : ''}
+        ${totalSubs ? `<div class="todo-subtasks">
+          <div class="todo-progress" role="progressbar" aria-label="Subtasks completed" aria-valuemin="0" aria-valuemax="${totalSubs}" aria-valuenow="${doneSubs}"><span style="width:${subPercent}%"></span></div>
+          <span class="tiny subtle">${icon('check-check', 11)} ${doneSubs}/${totalSubs}</span>
+        </div>` : ''}
+        <div class="item-meta tracker-meta">
           ${task.due ? `<span class="meta ${overdue ? 'overdue' : ''}">${icon('calendar', 12)}${escapeHtml(fmtDate(task.due))}${overdue ? ` · ${Math.abs(dayDiff(task.due))}d late` : ''}</span>` : '<span class="meta">No deadline</span>'}
-          ${list ? `<span class="meta"><span class="tag-dot" style="background:${list.color || 'var(--accent)'}"></span>${escapeHtml(list.name)}</span>` : ''}
-          ${totalSubs ? `<span class="meta">${icon('check-check', 12)}${doneSubs}/${totalSubs}</span>` : ''}
-          ${(task.tags || []).map((tag) => `<span class="chip" style="height:19px;font-size:10px">${escapeHtml(tag)}</span>`).join('')}
+          ${list ? `<span class="meta todo-list-name"><span class="tag-dot" style="background:${escapeHtml(listColor)}"></span>${escapeHtml(list.name)}</span>` : ''}
+          ${(task.tags || []).map((tag) => `<span class="chip tracker-chip">${escapeHtml(tag)}</span>`).join('')}
         </div>
       </div>
-      <div class="row-actions">
-        ${priorityBadge(task.priority)}
-        <button class="icon-btn sm" data-edit="${task.id}" aria-label="Edit task">${icon('edit', 15)}</button>
-        <button class="icon-btn sm danger" data-delete="${task.id}" aria-label="Delete task">${icon('trash', 15)}</button>
+      <div class="row-actions tracker-actions">
+        <button class="icon-btn sm" data-edit="${task.id}" aria-label="Edit task" title="Edit">${icon('edit', 15)}</button>
+        <button class="icon-btn sm danger" data-delete="${task.id}" aria-label="Delete task" title="Delete">${icon('trash', 15)}</button>
       </div>
-    </div>`;
+    </article>`;
   };
 
   const renderList = () => {
@@ -188,7 +197,7 @@ export async function renderTodos(view, ctx) {
       });
       return;
     }
-    contentEl.innerHTML = `<div>${list.map(taskRow).join('')}</div>`;
+    contentEl.innerHTML = `<div class="tracker-list todos-list">${list.map(taskRow).join('')}</div>`;
   };
 
   const renderCalendar = () => {

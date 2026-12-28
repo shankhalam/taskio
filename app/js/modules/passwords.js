@@ -67,6 +67,9 @@ async function unlockWithKey(key) {
   vaultState.key = key;
   vaultState.items = items;
   vaultState.folders = folders;
+  const savedFilter = store.lastFolder('passwords', 'all');
+  const validFilters = new Set(['all', 'weak', 'reused', 'expiring', ...folders.map((folder) => folder.id)]);
+  vaultState.filter = validFilters.has(savedFilter) ? savedFilter : 'all';
   vaultState.meta = vaultMeta();
   vaultState.unlockedAt = new Date().toISOString();
   registerProvider();
@@ -565,6 +568,7 @@ function renderVault(root, ctx, rerender) {
     const filter = event.target.closest('[data-filter]');
     if (filter) {
       vaultState.filter = filter.dataset.filter;
+      store.setLastFolder('passwords', vaultState.filter);
       root.querySelectorAll('[data-filter]').forEach((node) => node.classList.toggle('is-active', node === filter));
       renderItems();
       return;
@@ -844,7 +848,10 @@ function openFolderEditor(existing, onChange) {
     for (const item of vaultState.items.filter((entry) => entry.folderId === folder.id)) await persistItem({ ...item, folderId: '' });
     await store.remove('vault', folder.id);
     vaultState.folders = vaultState.folders.filter((entry) => entry.id !== folder.id);
-    if (vaultState.filter === folder.id) vaultState.filter = 'all';
+    if (vaultState.filter === folder.id) {
+      vaultState.filter = 'all';
+      store.setLastFolder('passwords', 'all');
+    }
     toast('Folder deleted.', { type: 'success' });
     handle.close();
     onChange?.();

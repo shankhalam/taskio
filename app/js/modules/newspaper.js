@@ -13,11 +13,11 @@
 
 import { store } from '../core/store.js';
 import { icon } from '../core/icons.js';
-import { escapeHtml, fmtDateTime, fmtRelative } from '../core/utils.js';
-import { toast, toastError, openModal } from '../core/ui.js';
+import { escapeHtml, fmtDateTime, fmtRelative, uid } from '../core/utils.js';
+import { toast, toastError, openModal, confirmDialog } from '../core/ui.js';
 import {
-  NEWS_TOPICS, getNewsCountry, getNewsLanguage, fetchNews,
-  saveNewsCache, loadNewsCache, canonicalUrl, dedupeNews, sortNews,
+  NEWS_TOPICS, getNewsCountry, getNewsLanguage, fetchNews, fetchCustomNews,
+  normalizeFeedUrl, saveNewsCache, loadNewsCache, canonicalUrl, dedupeNews, sortNews,
 } from '../core/news.js';
 import { extractArticleFromHtml, parseReaderMarkdown, fetchArticleForWeb } from '../core/reader.js';
 
@@ -55,6 +55,9 @@ export async function renderNewspaper(view) {
     failedTopics: [],
     requestSeq: 0,
     autoTimer: null,
+    source: 'edition',
+    feeds: [],
+    customFeed: null,
   };
 
   const countryMeta = () => getNewsCountry(state.country);
@@ -86,7 +89,18 @@ export async function renderNewspaper(view) {
     state.country = country.code;
     state.language = language.code;
     state.layout = normalizeLayout(store.setting('newsLayout'));
+    state.feeds = Array.isArray(store.setting('newsFeeds'))
+      ? store.setting('newsFeeds').filter((feed) => feed && feed.id && normalizeFeedUrl(feed.url))
+      : [];
+    const requested = store.setting('newsActiveSource') || 'edition';
+    const custom = state.feeds.find((feed) => feed.id === requested);
+    state.source = custom ? custom.id : 'edition';
+    state.customFeed = custom || null;
+    if (custom) state.topic = 'top';
   };
+
+  const sourceKey = () => (state.customFeed ? state.customFeed.id : '');
+  const sourceName = () => (state.customFeed ? state.customFeed.name : `${countryMeta().name} · ${languageMeta().label}`);
 
   const updateRefreshButton = () => {
     if (!refreshBtn) return;
@@ -100,21 +114,35 @@ export async function renderNewspaper(view) {
   const renderToolbar = () => {
     const country = countryMeta();
     const language = languageMeta();
+    const custom = state.customFeed;
     toolbarEl.innerHTML = `
       <div class="news-toolbar card">
         <div class="news-edition">
-          <span class="news-edition-name">${icon('globe', 14)} ${escapeHtml(country.name)}</span>
+          <label class="news-source-label" for="news-source-select">Source
+            <select class="select" id="news-source-select" aria-label="Newspaper source">
+              <option value="edition" ${state.source === 'edition' ? 'selected' : ''}>${escapeHtml(country.name)} edition</option>
+              ${state.feeds.map((feed) => `<option value="${escapeHtml(feed.id)}" ${state.source === feed.id ? 'selected' : ''}>${escapeHtml(feed.name || feed.url)}</option>`).join('')}
+            </select>
+          </label>
+          ${custom
+            ? `<span class="news-edition-name">${icon('rss', 14)} ${escapeHtml(custom.name)}</span><span class="tiny subtle news-feed-url" title="${escapeHtml(custom.url)}">${escapeHtml(custom.url)}</span>`
+            : `<span class="news-edition-name">${icon('globe', 14)} ${escapeHtml(country.name)}</span>
           <label class="news-lang-label" for="news-language-select">Edition
             <select class="select" id="news-language-select" aria-label="Language">
               ${country.languages.map((entry) => `<option value="${escapeHtml(entry.code)}" ${entry.code === language.code ? 'selected' : ''}>${escapeHtml(entry.label)}</option>`).join('')}
             </select>
-          </label>
+          </label>`}
         </div>
-        <div class="news-topics" role="tablist" aria-label="News topics">
+        ${custom
+          ? `<div class="news-topics"><span class="badge badge-accent">${icon('rss', 12)} Custom RSS feed</span><button class="btn btn-sm" data-news-manage-feeds>${icon('sliders', 13)} Manage feeds</button></div>`
+          : `<div class="news-topics" role="tablist" aria-label="News topics">
           ${NEWS_TOPICS.map((topic) => `<button class="chip ${state.topic === topic.id ? 'is-active' : ''}" data-news-topic="${topic.id}" role="tab" aria-selected="${state.topic === topic.id}">${escapeHtml(topic.label)}</button>`).join('')}
-        </div>
-        <div class="news-layouts segmented" role="group" aria-label="Layout">
-          ${LAYOUTS.map((layout) => `<button data-news-layout="${layout.id}" class="${state.layout === layout.id ? 'is-active' : ''}" aria-pressed="${state.layout === layout.id}" title="${layout.label} layout">${icon(layout.icon, 13)} <span>${layout.label}</span></button>`).join('')}
+        </div>`}
+        <div class="news-toolbar-actions">
+          <button class="btn btn-sm" data-news-manage-feeds title="Add or manage custom RSS feeds">${icon('plus', 13)} RSS</button>
+          <div class="news-layouts segmented" role="group" aria-label="Layout">
+            ${LAYOUTS.map((layout) => `<button data-news-layout="${layout.id}" class="${state.layout === layout.id ? 'is-active' : ''}" aria-pressed="${state.layout === layout.id}" title="${layout.label} layout">${icon(layout.icon, 13)} <span>${layout.label}</span></button>`).join('')}
+          </div>
         </div>
       </div>`;
     updateRefreshButton();
@@ -229,7 +257,7 @@ export async function renderNewspaper(view) {
         <div class="card news-state-card"><div class="empty">
           <span class="empty-icon">${icon('newspaper', 23)}</span>
           <h3>No headlines yet</h3>
-          <p>Refresh to fetch the latest stories for ${escapeHtml(countryMeta().name)} (${escapeHtml(languageMeta().label)}).</p>
+          <p>Refresh to fetch the latest stories for ${escapeHtml(sourceName())}.</p>
           <button class="btn btn-primary btn-sm" data-news-refresh>${icon('refresh', 14)} Load headlines</button>
         </div></div>`;
       updateRefreshButton();
@@ -239,7 +267,7 @@ export async function renderNewspaper(view) {
     const layoutClass = state.layout === 'cards' ? 'news-cards' : state.layout === 'list' ? 'news-list' : 'news-grid';
     contentEl.innerHTML = `
       <div class="news-meta-bar">
-        <span class="tiny subtle">${escapeHtml(countryMeta().name)} · ${escapeHtml(languageMeta().label)} · ${items.length} ${items.length === 1 ? 'story' : 'stories'}${state.fetchedAt ? ` · Updated ${escapeHtml(fmtRelative(state.fetchedAt))}` : ''}</span>
+        <span class="tiny subtle">${escapeHtml(sourceName())} · ${items.length} ${items.length === 1 ? 'story' : 'stories'}${state.fetchedAt ? ` · Updated ${escapeHtml(fmtRelative(state.fetchedAt))}` : ''}</span>
       </div>
       ${notices.join('')}
       ${items.length
@@ -253,10 +281,10 @@ export async function renderNewspaper(view) {
   };
 
   const loadEdition = ({ fetch = true } = {}) => {
-    // Invalidate any in-flight request for the previous edition/language.
+    // Invalidate any in-flight request for the previous edition/language/source.
     state.requestSeq += 1;
     state.loading = false;
-    const cached = loadNewsCache(state.country, state.language);
+    const cached = loadNewsCache(state.country, state.language, sourceKey());
     state.items = cached?.items || [];
     state.fetchedAt = cached?.fetchedAt || '';
     state.cached = Boolean(state.items.length);
@@ -299,17 +327,23 @@ export async function renderNewspaper(view) {
     const seq = state.requestSeq;
     const country = state.country;
     const language = state.language;
+    const activeFeed = state.customFeed ? { ...state.customFeed } : null;
     state.loading = true;
     state.error = '';
     state.notice = '';
     renderContent();
     try {
-      const result = await fetchNews({
-        country,
-        language,
-        topics: [state.topic],
-        proxy: store.setting('newsProxy') ?? undefined,
-      });
+      const result = activeFeed
+        ? await fetchCustomNews({
+            feed: activeFeed,
+            proxy: store.setting('newsProxy') ?? undefined,
+          })
+        : await fetchNews({
+            country,
+            language,
+            topics: [state.topic],
+            proxy: store.setting('newsProxy') ?? undefined,
+          });
       if (seq !== state.requestSeq) return;
       const merged = sortNews(dedupeNews([
         ...state.items.filter((item) => item.topic !== state.topic),
@@ -322,7 +356,7 @@ export async function renderNewspaper(view) {
       state.failedTopics = result.failedTopics || [];
       state.loading = false;
       state.error = '';
-      saveNewsCache(country, language, { ...result, items: merged });
+      saveNewsCache(country, language, { ...result, items: merged }, activeFeed ? activeFeed.id : '');
       renderContent();
       if (manual) toast(`Loaded ${result.items.length} headlines.`, { type: 'success', duration: 2200 });
     } catch (error) {
@@ -498,6 +532,94 @@ export async function renderNewspaper(view) {
     })();
   };
 
+  /* ---------------------------- custom RSS feeds --------------------------- */
+
+  const saveFeeds = async (feeds, activeSource = state.source) => {
+    await store.saveSettings({
+      newsFeeds: feeds,
+      newsActiveSource: activeSource,
+    });
+  };
+
+  const openFeedManager = () => {
+    const rendered = () => {
+      const feeds = Array.isArray(store.setting('newsFeeds')) ? store.setting('newsFeeds') : [];
+      return feeds.length
+        ? `<div class="news-feed-list">${feeds.map((feed) => `<div class="news-feed-row" data-feed-row="${escapeHtml(feed.id)}">
+            <span class="news-feed-row-main"><strong>${escapeHtml(feed.name || feed.url)}</strong><span class="tiny subtle">${escapeHtml(feed.url)}</span></span>
+            <button class="btn btn-sm" data-feed-use="${escapeHtml(feed.id)}" ${state.source === feed.id ? 'disabled' : ''}>${state.source === feed.id ? 'Active' : 'Use'}</button>
+            <button class="icon-btn sm danger" data-feed-delete="${escapeHtml(feed.id)}" title="Delete feed" aria-label="Delete feed">${icon('trash', 14)}</button>
+          </div>`).join('')}</div>`
+        : '<p class="tiny subtle">No custom feeds yet. Add any public RSS or Atom feed URL below.</p>';
+    };
+    const handle = openModal({
+      title: 'Newspaper sources',
+      subtitle: 'Add a custom RSS/Atom feed or switch the newspaper source.',
+      size: 'md',
+      body: `<div class="stack-sm">
+        <div id="news-feed-list-wrap">${rendered()}</div>
+        <form id="news-feed-form" class="news-feed-form">
+          <div class="field"><label for="news-feed-name">Feed name</label><input class="input" id="news-feed-name" maxlength="60" placeholder="e.g. TechCrunch, BBC World" autocomplete="off" /></div>
+          <div class="field"><label for="news-feed-url">RSS feed URL *</label><input class="input" id="news-feed-url" type="url" placeholder="https://example.com/feed.xml" autocomplete="off" required /></div>
+          <button class="btn btn-primary btn-sm" type="submit">${icon('plus', 14)} Add feed</button>
+        </form>
+        <p class="hint">Feeds are fetched only when you open or refresh the Newspaper module and are cached locally for offline reading.</p>
+      </div>`,
+      footer: '<button class="btn" data-close>Close</button>',
+    });
+    const listWrap = handle.modal.querySelector('#news-feed-list-wrap');
+    const refreshList = () => {
+      listWrap.innerHTML = rendered();
+    };
+    handle.footer.querySelector('[data-close]').addEventListener('click', handle.close);
+    handle.modal.addEventListener('click', async (event) => {
+      const use = event.target.closest('[data-feed-use]');
+      if (use) {
+        await saveFeeds(Array.isArray(store.setting('newsFeeds')) ? store.setting('newsFeeds') : [], use.dataset.feedUse);
+        toast('Newspaper source changed.', { type: 'success', duration: 1600 });
+        handle.close();
+        return;
+      }
+      const del = event.target.closest('[data-feed-delete]');
+      if (del) {
+        const feeds = Array.isArray(store.setting('newsFeeds')) ? store.setting('newsFeeds') : [];
+        const target = feeds.find((feed) => feed.id === del.dataset.feedDelete);
+        const ok = await confirmDialog({
+          title: 'Delete this feed?',
+          message: `“${escapeHtml(target?.name || target?.url || 'Feed')}” will be removed from your sources.`,
+          confirmText: 'Delete feed',
+          danger: true,
+        });
+        if (!ok) return;
+        const next = feeds.filter((feed) => feed.id !== del.dataset.feedDelete);
+        const active = store.setting('newsActiveSource') === del.dataset.feedDelete ? 'edition' : (store.setting('newsActiveSource') || 'edition');
+        await saveFeeds(next, active);
+        state.feeds = next;
+        if (active !== state.source) { applySettings(); loadEdition(); } else { renderToolbar(); }
+        refreshList();
+        toast('Feed removed.', { type: 'success', duration: 1600 });
+      }
+    });
+    handle.modal.querySelector('#news-feed-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const nameInput = handle.modal.querySelector('#news-feed-name');
+      const urlInput = handle.modal.querySelector('#news-feed-url');
+      const url = normalizeFeedUrl(urlInput.value);
+      if (!url) { toast('Enter a valid http(s) RSS feed URL.', { type: 'warning' }); urlInput.focus(); return; }
+      const feeds = Array.isArray(store.setting('newsFeeds')) ? store.setting('newsFeeds') : [];
+      const name = nameInput.value.trim() || (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'Custom feed'; } })();
+      if (feeds.some((feed) => normalizeFeedUrl(feed.url) === url)) {
+        toast('That feed is already in your sources.', { type: 'info' });
+        return;
+      }
+      const feed = { id: uid('feed_'), name, url, createdAt: new Date().toISOString() };
+      const next = [...feeds, feed];
+      await saveFeeds(next, feed.id);
+      handle.close();
+      toast(`${name} added as a newspaper source.`, { type: 'success' });
+    });
+  };
+
   /* -------------------------------- events -------------------------------- */
 
   const onClick = async (event) => {
@@ -517,6 +639,10 @@ export async function renderNewspaper(view) {
         publishedAt: '',
       };
       openArticleReader(item);
+      return;
+    }
+    if (event.target.closest('[data-news-manage-feeds]')) {
+      openFeedManager();
       return;
     }
     if (event.target.closest('[data-news-refresh], [data-news-retry]')) {
@@ -563,13 +689,27 @@ export async function renderNewspaper(view) {
   };
 
   const onChange = async (event) => {
-    if (event.target.id !== 'news-language-select') return;
-    const next = event.target.value;
-    if (next === state.language) return;
-    try {
-      await store.saveSettings({ newsLanguage: next });
-    } catch (error) {
-      toastError(error, 'Could not save the language preference.');
+    if (event.target.id === 'news-language-select') {
+      const next = event.target.value;
+      if (next === state.language) return;
+      try {
+        await store.saveSettings({ newsLanguage: next });
+      } catch (error) {
+        toastError(error, 'Could not save the language preference.');
+      }
+      return;
+    }
+    if (event.target.id === 'news-source-select') {
+      const next = event.target.value || 'edition';
+      if (next === state.source) return;
+      try {
+        await store.saveSettings({ newsActiveSource: next });
+        applySettings();
+        loadEdition();
+        toast(`Source: ${sourceName()}`, { type: 'info', duration: 1800 });
+      } catch (error) {
+        toastError(error, 'Could not change the newspaper source.');
+      }
     }
   };
 
@@ -581,11 +721,12 @@ export async function renderNewspaper(view) {
   const onSettingChange = (patch) => {
     if (!patch || typeof patch !== 'object') return;
     if ('newsAutoRefresh' in patch) startAutoRefresh();
-    const relevant = 'newsCountry' in patch || 'newsLanguage' in patch || 'newsLayout' in patch;
+    const relevant = 'newsCountry' in patch || 'newsLanguage' in patch || 'newsLayout' in patch
+      || 'newsFeeds' in patch || 'newsActiveSource' in patch;
     if (!relevant) return;
-    const previous = `${state.country}:${state.language}`;
+    const previous = `${state.country}:${state.language}:${state.source}`;
     applySettings();
-    const editionChanged = previous !== `${state.country}:${state.language}`;
+    const editionChanged = previous !== `${state.country}:${state.language}:${state.source}`;
     if (editionChanged) {
       state.topic = state.topic || 'top';
       loadEdition();

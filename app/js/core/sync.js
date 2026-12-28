@@ -24,6 +24,7 @@ import { db } from './db.js';
 export const SYNC_FORMAT = 'taskio-cloud-sync';
 export const SYNC_VERSION = 1;
 export const SYNC_FILE_NAME = 'taskio-sync.json';
+export const SYNC_FOLDER_NAME = 'Taskio';
 
 export const SYNC_COLLECTIONS = [
   'actions', 'expenses', 'accounts', 'budgets', 'todos', 'lists', 'boards',
@@ -48,6 +49,7 @@ export const SYNC_PROVIDERS = {
     scope: 'https://www.googleapis.com/auth/drive.appdata',
     redirectHint: 'Authorised redirect URI: this app’s URL (for example https://your-site/app/).',
     consoleUrl: 'https://console.cloud.google.com/apis/credentials',
+    dataFolder: 'Taskio (Google Drive private app data folder)',
     pkce: true,
     requiresSecret: false,
     secretOptional: true,
@@ -62,6 +64,7 @@ export const SYNC_PROVIDERS = {
     scope: 'offline_access Files.ReadWrite.AppFolder',
     redirectHint: 'Authorised redirect URI: this app’s URL. Register it as a Single-page application (SPA) platform.',
     consoleUrl: 'https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade',
+    dataFolder: 'Taskio (OneDrive app folder)',
     pkce: true,
     requiresSecret: false,
     secretOptional: false,
@@ -76,6 +79,7 @@ export const SYNC_PROVIDERS = {
     scope: 'files.content.read files.content.write',
     redirectHint: 'Authorised redirect URI: this app’s URL. Use App folder access, not Full Dropbox.',
     consoleUrl: 'https://www.dropbox.com/developers/apps',
+    dataFolder: 'Taskio (Dropbox app folder)',
     pkce: true,
     requiresSecret: false,
     secretOptional: false,
@@ -404,13 +408,43 @@ export async function ensureAccessToken(providerId) {
 
 const GOOGLE_API = 'https://www.googleapis.com/drive/v3/files';
 const GOOGLE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
-const ONEDRIVE_FILE = 'https://graph.microsoft.com/v1.0/me/drive/special/approot:/taskio-sync.json';
+const GOOGLE_FOLDER_MIME = 'application/vnd.google-apps.folder';
+const ONEDRIVE_APPROOT = 'https://graph.microsoft.com/v1.0/me/drive/special/approot';
+const ONEDRIVE_FOLDER_URL = `${ONEDRIVE_APPROOT}:/${SYNC_FOLDER_NAME}`;
+const ONEDRIVE_FILE = `${ONEDRIVE_APPROOT}:/${SYNC_FOLDER_NAME}/${SYNC_FILE_NAME}`;
+const ONEDRIVE_LEGACY_FILE = `${ONEDRIVE_APPROOT}:/${SYNC_FILE_NAME}`;
+const DROPBOX_CREATE_FOLDER = 'https://api.dropboxapi.com/2/files/create_folder_v2';
 const DROPBOX_DOWNLOAD = 'https://content.dropboxapi.com/2/files/download';
 const DROPBOX_UPLOAD = 'https://content.dropboxapi.com/2/files/upload';
-const DROPBOX_PATH = '/taskio-sync.json';
+const DROPBOX_FOLDER = `/${SYNC_FOLDER_NAME}`;
+const DROPBOX_PATH = `${DROPBOX_FOLDER}/${SYNC_FILE_NAME}`;
+const DROPBOX_LEGACY_PATH = `/${SYNC_FILE_NAME}`;
 
-async function googleFindFileId(accessToken) {
-  const url = `${GOOGLE_API}?spaces=appDataFolder&q=${encodeURIComponent(`name='${SYNC_FILE_NAME}' and trashed=false`)}&fields=${encodeURIComponent('files(id,name,modifiedTime)')}&pageSize=10`;
+/* Each provider stores its data in a dedicated Taskio folder that is created
+   automatically the first time you sync. Older root-level snapshots are still
+   read once so existing data is never lost when migrating. */
+
+async function googleEnsureFolder(accessToken) {
+  const query = encodeURIComponent(`name='${SYNC_FOLDER_NAME}' and mimeType='${GOOGLE_FOLDER_MIME}' and 'appDataFolder' in parents and trashed=false`);
+  const url = `${GOOGLE_API}?spaces=appDataFolder&q=${query}&fields=${encodeURIComponent('files(id,name)')}&pageSize=10`;
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!response.ok) throw new Error(`Google Drive folder lookup failed (HTTP ${response.status}).`);
+  const payload = await response.json();
+  if (payload.files?.[0]?.id) return payload.files[0].id;
+  const create = await fetch(GOOGLE_API, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: SYNC_FOLDER_NAME, mimeType: GOOGLE_FOLDER_MIME, parents: ['appDataFolder'] }),
+  });
+  if (!create.ok) throw new Error(`Google Drive could not create the ${SYNC_FOLDER_NAME} folder (HTTP ${create.status}).`);
+  const meta = await create.json();
+  if (!meta.id) throw new Error('Google Drive did not return the new folder ID.');
+  return meta.id;
+}
+
+async function googleFindFileId(accessToken, parentClause) {
+  const q = `name='${SYNC_FILE_NAME}' and ${parentClause} and trashed=false`;
+  const url = `${GOOGLE_API}?spaces=appDataFolder&q=${encodeURIComponent(q)}&fields=${encodeURIComponent('files(id,name,modifiedTime)')}&pageSize=10`;
   const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
   if (!response.ok) throw new Error(`Google Drive request failed (HTTP ${response.status}).`);
   const payload = await response.json();
@@ -426,12 +460,12 @@ async function googleDownload(accessToken, fileId) {
   return response.text();
 }
 
-async function googleUpload(accessToken, fileId, body) {
+async function googleUpload(accessToken, fileId, body, folderId) {
   if (!fileId) {
     const metaResponse = await fetch(GOOGLE_API, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: SYNC_FILE_NAME, parents: ['appDataFolder'] }),
+      body: JSON.stringify({ name: SYNC_FILE_NAME, parents: [folderId || 'appDataFolder'] }),
     });
     if (!metaResponse.ok) throw new Error(`Google Drive could not create the sync file (HTTP ${metaResponse.status}).`);
     const meta = await metaResponse.json();
@@ -443,21 +477,74 @@ async function googleUpload(accessToken, fileId, body) {
     body,
   });
   if (!upload.ok) throw new Error(`Google Drive upload failed (HTTP ${upload.status}).`);
-  return { fileId };
+  return { fileId, folderId };
+}
+
+async function onedriveEnsureFolder(accessToken) {
+  const probe = await fetch(ONEDRIVE_FOLDER_URL, { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (probe.ok) return;
+  if (probe.status !== 404) throw new Error(`OneDrive folder lookup failed (HTTP ${probe.status}).`);
+  const create = await fetch(`${ONEDRIVE_APPROOT}/children`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: SYNC_FOLDER_NAME, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
+  });
+  if (create.ok || create.status === 409) return;
+  throw new Error(`OneDrive could not create the ${SYNC_FOLDER_NAME} folder (HTTP ${create.status}).`);
+}
+
+async function dropboxEnsureFolder(accessToken) {
+  const response = await fetch(DROPBOX_CREATE_FOLDER, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: DROPBOX_FOLDER, autorename: false }),
+  });
+  if (response.ok || response.status === 409) return;
+  throw new Error(`Dropbox could not create the ${SYNC_FOLDER_NAME} folder (HTTP ${response.status}).`);
+}
+
+async function dropboxDownload(accessToken, path) {
+  const response = await fetch(DROPBOX_DOWNLOAD, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Dropbox-API-Arg': JSON.stringify({ path }),
+    },
+  });
+  if (response.status === 409) return { missing: true };
+  if (!response.ok) throw new Error(`Dropbox download failed (HTTP ${response.status}).`);
+  return { missing: false, text: await response.text() };
 }
 
 const adapters = {
   'google-drive': {
     async pull(accessToken, meta = {}) {
+      let folderId = meta.folderId || '';
+      if (!folderId) {
+        try { folderId = await googleEnsureFolder(accessToken); } catch { folderId = ''; }
+      }
       let fileId = meta.fileId || '';
-      if (!fileId) fileId = await googleFindFileId(accessToken);
-      if (!fileId) return { text: null, meta: {} };
+      let legacy = false;
+      if (!fileId) {
+        if (folderId) fileId = await googleFindFileId(accessToken, `'${folderId}' in parents`);
+        if (!fileId) {
+          const rootId = await googleFindFileId(accessToken, `'appDataFolder' in parents`);
+          if (rootId) { fileId = rootId; legacy = true; }
+        }
+      }
+      if (!fileId) return { text: null, meta: folderId ? { folderId } : {} };
       const text = await googleDownload(accessToken, fileId);
-      if (text == null) return { text: null, meta: {} };
-      return { text, meta: { fileId } };
+      if (text == null) return { text: null, meta: folderId ? { folderId } : {} };
+      return { text, meta: { fileId, folderId, legacy } };
     },
     async push(accessToken, text, meta = {}) {
-      return googleUpload(accessToken, meta.fileId || '', text);
+      let folderId = meta.folderId || '';
+      if (!folderId) {
+        try { folderId = await googleEnsureFolder(accessToken); } catch { folderId = ''; }
+      }
+      // A legacy root-level file is migrated into the Taskio folder on push.
+      const fileId = meta.legacy && folderId ? '' : (meta.fileId || '');
+      return googleUpload(accessToken, fileId, text, folderId);
     },
   },
   onedrive: {
@@ -465,37 +552,38 @@ const adapters = {
       const response = await fetch(`${ONEDRIVE_FILE}:/content`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
-      if (response.status === 404) return { text: null, meta: {} };
-      if (!response.ok) throw new Error(`OneDrive download failed (HTTP ${response.status}).`);
-      return { text: await response.text(), meta: {} };
+      if (response.ok) return { text: await response.text(), meta: { folderReady: true } };
+      if (response.status !== 404) throw new Error(`OneDrive download failed (HTTP ${response.status}).`);
+      // Fall back to a pre-folder snapshot at the app folder root.
+      const legacy = await fetch(`${ONEDRIVE_LEGACY_FILE}:/content`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (legacy.ok) return { text: await legacy.text(), meta: { legacy: true } };
+      if (legacy.status !== 404) throw new Error(`OneDrive download failed (HTTP ${legacy.status}).`);
+      return { text: null, meta: {} };
     },
     async push(accessToken, text) {
+      await onedriveEnsureFolder(accessToken);
       const response = await fetch(`${ONEDRIVE_FILE}:/content`, {
         method: 'PUT',
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         body: text,
       });
       if (!response.ok) throw new Error(`OneDrive upload failed (HTTP ${response.status}).`);
-      return {};
+      return { folderReady: true };
     },
   },
   dropbox: {
     async pull(accessToken) {
-      const response = await fetch(DROPBOX_DOWNLOAD, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Dropbox-API-Arg': JSON.stringify({ path: DROPBOX_PATH }),
-        },
-      });
-      if (response.status === 409) {
-        // path/not_found is expected on the very first sync.
-        return { text: null, meta: {} };
-      }
-      if (!response.ok) throw new Error(`Dropbox download failed (HTTP ${response.status}).`);
-      return { text: await response.text(), meta: {} };
+      const current = await dropboxDownload(accessToken, DROPBOX_PATH);
+      if (!current.missing) return { text: current.text, meta: {} };
+      // Fall back to a pre-folder snapshot at the app folder root.
+      const legacy = await dropboxDownload(accessToken, DROPBOX_LEGACY_PATH);
+      if (!legacy.missing) return { text: legacy.text, meta: { legacy: true } };
+      return { text: null, meta: {} };
     },
     async push(accessToken, text) {
+      await dropboxEnsureFolder(accessToken);
       const response = await fetch(DROPBOX_UPLOAD, {
         method: 'POST',
         headers: {
@@ -803,6 +891,9 @@ export function getSyncState() {
     lastError: store.setting('syncLastError') || '',
     running: Boolean(runningSync),
     online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+    folder: SYNC_FOLDER_NAME,
+    localFallback: (store.setting('syncMode') || 'offline') === 'online'
+      && (typeof navigator !== 'undefined' ? navigator.onLine === false : false),
   };
 }
 
@@ -908,8 +999,8 @@ export async function syncNow({ providerId } = {}) {
     throw new Error('Connect your cloud provider before syncing.');
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    emitStatus({ lastError: 'You are offline. Changes are queued and will sync when you reconnect.' });
-    throw new Error('You are offline. Changes are queued and will sync when you reconnect.');
+    emitStatus({ lastError: 'You are offline. Using the local database; changes are queued and will sync when you reconnect.' });
+    throw new Error('You are offline. Using the local database; changes are queued and will sync when you reconnect.');
   }
   runningSync = (async () => {
     const startedAt = new Date().toISOString();

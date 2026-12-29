@@ -21,7 +21,7 @@ A backup includes every object store:
 
 Password Manager and FileBox master passwords are **never** included. Restoring encrypted records does not unlock either vault; the original master password is still required.
 
-OAuth access/refresh tokens and OAuth client secrets for optional cloud sync live in browser `localStorage`, not in the database, so they are **not** included in backups. Non-secret sync preferences (`syncProvider`, `syncMode`, `syncLastAt`, tombstones, etc.) are stored with settings and may be present in a backup.
+OAuth access/refresh tokens and OAuth client secrets for optional cloud sync live in browser `localStorage`, not in the database, so they are **not** included in backups. Folder Sync's browser directory handle lives in a separate IndexedDB database (`taskio-folder-sync`) and desktop's chosen path lives in Electron `userData/folder-sync.json`, so neither is included in backups. Non-secret sync preferences (`syncProvider`, `syncMode`, `syncConfigs`, `syncLastAt`, tombstones, etc.) are stored with settings and may be present in a backup.
 
 ## Plain JSON backup
 

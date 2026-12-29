@@ -206,9 +206,9 @@ async function boot() {
       if (oauthError) toast(oauthError, { type: 'error', duration: 7000 });
       const syncState = getSyncState();
       if (syncState.mode === 'online' && syncState.connected) {
-        if (syncState.online) {
-          // Online Mode treats the cloud Taskio folder as primary; pull and
-          // merge as soon as the app starts.
+        if (syncState.online || !syncState.requiresNetwork) {
+          // Online Mode treats the Taskio folder as primary; pull and merge
+          // as soon as the app starts. Folder Sync works even without network.
           syncNow().catch(() => {});
         } else {
           toast('You are offline. Taskio is using the local database; changes will sync when you reconnect.', { type: 'info', duration: 5000 });

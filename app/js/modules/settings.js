@@ -24,6 +24,7 @@ import {
   SYNC_PROVIDERS, SYNC_STRATEGIES, SYNC_FOLDER_NAME, getSyncState, onSyncStatus, syncNow, beginOAuth,
   disconnectProvider, setOfflineMode, setOnlineMode, getProviderConfig,
   defaultRedirectUri, isProviderConnected, saveStoredClientSecret,
+  chooseFolderSyncFolder, isFolderSyncSupported,
 } from '../core/sync.js';
 
 const SECTIONS = [
@@ -453,25 +454,29 @@ export async function renderSettings(view, ctx) {
       const providerId = state.providerId || settingsState.syncProvider || 'google-drive';
       settingsState.syncProvider = providerId;
       const provider = SYNC_PROVIDERS[providerId] || SYNC_PROVIDERS['google-drive'];
+      const isFolder = provider.kind === 'folder';
+      const folderSupported = isFolderSyncSupported();
       const config = getProviderConfig(provider.id) || {};
       const hasCredentials = Boolean(config.clientId && (!provider.secretOptional || config.clientSecret));
       const connected = Boolean(state.providerId && isProviderConnected(state.providerId));
       const activeProvider = state.providerId ? SYNC_PROVIDERS[state.providerId] : null;
       const online = state.online !== false;
+      const canSyncWithoutNetwork = !state.requiresNetwork;
       const statusLabel = state.mode !== 'online'
         ? 'Offline Mode'
         : !connected
           ? 'Online Mode · not connected'
-          : online
+          : online || canSyncWithoutNetwork
             ? 'Online Mode · connected'
             : 'Online Mode · offline (local fallback)';
+      const autoLabel = isFolder || activeProvider?.kind === 'folder' ? 'Auto-sync changes' : 'Auto-sync when online';
       const lastResult = state.lastResult;
       const resultLine = lastResult && !state.lastError
         ? `Last sync: ${Number(lastResult.added) || 0} added, ${Number(lastResult.updated) || 0} updated${Number(lastResult.removed) ? `, ${Number(lastResult.removed)} removed` : ''}${Number(lastResult.conflicts) ? `, ${Number(lastResult.conflicts)} conflict${Number(lastResult.conflicts) === 1 ? '' : 's'} resolved` : ''}${lastResult.pushed === false ? ' · already up to date' : ''}.`
         : '';
       return `<section class="settings-section is-active">
         <h2>Cloud sync <span class="badge badge-neutral">Optional</span></h2>
-        <p>Taskio is offline-first. By default everything stays on this device. In Online Mode, your private <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder becomes the primary copy and the local database is kept as an automatic offline fallback.</p>
+        <p>Taskio is offline-first. By default everything stays on this device. In Online Mode, your Taskio <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder becomes the primary copy and the local database is kept as an automatic offline fallback.</p>
         <div class="card card-pad">
           <div class="sync-hero">
             <span class="brand-mark" style="width:40px;height:40px">${icon('cloud', 22)}</span>
@@ -479,8 +484,8 @@ export async function renderSettings(view, ctx) {
               <strong style="display:block;font-size:13.5px">${state.mode === 'online' ? 'Online Mode' : 'Offline Mode'}</strong>
               <span class="tiny subtle">${state.mode === 'online'
                 ? (connected
-                  ? (online ? 'Your online Taskio folder is the primary copy. Changes sync automatically.' : 'You are offline — using the local database until you reconnect.')
-                  : 'Sign in to a provider to start syncing.')
+                  ? (online || canSyncWithoutNetwork ? 'Your Taskio folder is the primary copy. Changes sync automatically.' : 'You are offline — using the local database until you reconnect.')
+                  : (isFolder ? 'Choose a folder to start syncing.' : 'Sign in to a provider to start syncing.'))
                 : 'No sync requests are made. Local data stays untouched.'}</span>
             </div>
             <div class="segmented" role="tablist" aria-label="Sync mode">
@@ -495,35 +500,60 @@ export async function renderSettings(view, ctx) {
             <div class="sync-status-tile"><dt>Last sync</dt><dd>${state.lastSyncAt ? escapeHtml(fmtRelative(state.lastSyncAt)) : 'Never'}</dd></div>
             <div class="sync-status-tile"><dt>Pending changes</dt><dd>${state.pending ? `<span class="sync-pending">${icon('clock', 13)} ${Number(state.pendingCount) || 1} waiting</span>` : 'None'}</dd></div>
           </dl>
-          ${state.mode === 'online' && !online ? `<div class="sync-fallback" role="status">${icon('cloud-off', 14)} You’re offline. Taskio is using the local database as a fallback; changes are saved locally and will sync to your Taskio folder when you reconnect.</div>` : ''}
+          ${state.mode === 'online' && state.localFallback ? `<div class="sync-fallback" role="status">${icon('cloud-off', 14)} You’re offline. Taskio is using the local database as a fallback; changes are saved locally and will sync to your Taskio folder when you reconnect.</div>` : ''}
           ${state.lastError ? `<div class="sync-error" role="alert">${icon('alert', 14)} ${escapeHtml(state.lastError)}</div>` : ''}
           ${resultLine ? `<p class="tiny subtle" style="margin-top:10px">${escapeHtml(resultLine)}</p>` : ''}
           <div class="sync-actions">
             <button class="btn btn-primary btn-sm" data-sync-action="now" ${state.mode !== 'online' || !connected || state.running ? 'disabled' : ''}>${icon('refresh-cw', 14)} ${state.running ? 'Syncing…' : 'Sync now'}</button>
             ${connected && activeProvider ? `<button class="btn btn-sm btn-danger-soft" data-sync-action="disconnect">${icon('log-out', 14)} Disconnect ${escapeHtml(activeProvider.label)}</button>` : ''}
             <label class="row tiny" style="gap:7px;margin-left:auto;cursor:pointer">
-              <span>Auto-sync when online</span>
-              <span class="switch"><input type="checkbox" data-sync-pref="auto" ${state.auto ? 'checked' : ''} aria-label="Auto-sync when online" /><span class="track"></span></span>
+              <span>${autoLabel}</span>
+              <span class="switch"><input type="checkbox" data-sync-pref="auto" ${state.auto ? 'checked' : ''} aria-label="${escapeHtml(autoLabel)}" /><span class="track"></span></span>
             </label>
           </div>
-          <p class="sync-mode-note">${icon('shield-check', 13)} Online Mode uses your <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder as primary and the local database as an offline fallback. Disconnecting or switching to Offline Mode never deletes local data. Changes made offline are queued and merged the next time you sync. OAuth tokens and client secrets stay in this browser’s local storage only and are never included in backups or sync snapshots.</p>
+          <p class="sync-mode-note">${icon('shield-check', 13)} Online Mode uses your <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder as primary and the local database as an offline fallback. Disconnecting or switching to Offline Mode never deletes local data. Changes made offline are queued and merged the next time you sync. ${isFolder
+            ? 'Folder access and the sync snapshot stay on this device and in the folder you choose; the snapshot is a normal JSON file readable by anyone with access to that folder.'
+            : 'OAuth tokens and client secrets stay in this browser’s local storage only and are never included in backups or sync snapshots.'}</p>
         </div>
         <div class="card card-pad" style="margin-top:16px">
           <h3 style="font-size:13px;margin-bottom:4px">Provider</h3>
-          <p class="muted" style="font-size:12px;line-height:1.6">Click a provider to sign in with its official OAuth 2.0 + PKCE API. Taskio has no bundled OAuth secrets — you add your own free provider app credentials once, then Taskio remembers them on this device and creates a dedicated <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder for your data automatically.</p>
-          <div class="sync-provider-grid" aria-label="Cloud providers">
+          <p class="muted" style="font-size:12px;line-height:1.6">Click a provider to sign in with its official OAuth 2.0 + PKCE API, or choose <strong>Folder Sync</strong> to use a folder already synced by Google Drive, Dropbox, OneDrive, Syncthing, Nextcloud or a shared drive — no sign-in or API setup. For OAuth providers Taskio has no bundled secrets: you add your own free provider app credentials once, then Taskio creates a dedicated <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> folder automatically.</p>
+          <div class="sync-provider-grid" aria-label="Sync providers">
             ${Object.values(SYNC_PROVIDERS).map((item) => {
               const isConnected = state.providerId === item.id && isProviderConnected(item.id);
               const itemConfig = getProviderConfig(item.id) || {};
-              const isConfigured = Boolean(itemConfig.clientId && (!item.secretOptional || itemConfig.clientSecret));
+              const itemIsFolder = item.kind === 'folder';
+              const isConfigured = itemIsFolder
+                ? Boolean(itemConfig.connected)
+                : Boolean(itemConfig.clientId && (!item.secretOptional || itemConfig.clientSecret));
               const selected = item.id === provider.id;
-              return `<button type="button" class="sync-provider ${selected ? 'is-active' : ''}" data-sync-provider="${escapeHtml(item.id)}" title="Sign in with ${escapeHtml(item.label)}">
+              const statusText = isConnected
+                ? (itemIsFolder ? 'Connected · click to change folder' : 'Connected · click to sign in again')
+                : itemIsFolder
+                  ? (isFolderSyncSupported() ? 'Choose a folder · no sign-in' : 'Needs desktop or Chrome/Edge')
+                  : isConfigured ? 'Ready · click to sign in' : 'Click to set up & sign in';
+              return `<button type="button" class="sync-provider ${selected ? 'is-active' : ''}" data-sync-provider="${escapeHtml(item.id)}" title="${itemIsFolder ? 'Sync through a folder you already sync' : `Sign in with ${escapeHtml(item.label)}`}">
                 <span class="sp-icon">${icon(item.icon, 18)}</span>
-                <span style="min-width:0"><strong>${escapeHtml(item.label)}</strong><span>${isConnected ? 'Connected · click to sign in again' : isConfigured ? 'Ready · click to sign in' : 'Click to set up & sign in'}</span></span>
+                <span style="min-width:0"><strong>${escapeHtml(item.label)}</strong><span>${escapeHtml(statusText)}</span></span>
                 ${isConnected ? '<span class="badge badge-success" style="margin-left:auto">Connected</span>' : ''}
               </button>`;
             }).join('')}
           </div>
+          ${isFolder ? `
+          <div class="sync-setup">
+            <div class="row-between" style="gap:10px;flex-wrap:wrap">
+              <div>
+                <strong style="font-size:12.5px">Folder Sync</strong>
+                <span class="tiny subtle" style="display:block;margin-top:3px;line-height:1.6">Dedicated folder: <code>${escapeHtml(SYNC_FOLDER_NAME)}/</code> inside the folder you choose — created automatically on first sync.</span>
+                ${config.connected ? `<span class="tiny subtle" style="display:block;margin-top:3px;line-height:1.6">Selected: <code>${escapeHtml(config.folderName || 'Chosen folder')}</code>${config.folderPath ? ` · ${escapeHtml(config.folderPath)}` : ''}</span>` : ''}
+              </div>
+            </div>
+            <div class="sync-actions" style="margin-top:0">
+              <button class="btn btn-primary btn-sm" data-sync-action="connect" ${folderSupported ? '' : 'disabled'}>${icon('folder', 14)} ${connected && state.providerId === 'folder' ? 'Change folder' : 'Choose folder'}</button>
+            </div>
+            <p class="hint" style="margin:0">No OAuth, client ID, secret or redirect URI is needed. Pick a folder that your cloud drive app already syncs; other devices choose the same folder. Taskio reads and writes <code>${escapeHtml(SYNC_FOLDER_NAME)}/${escapeHtml('taskio-sync.json')}</code> inside it.</p>
+            ${folderSupported ? '' : '<p class="hint" style="margin:0">Folder Sync works in Taskio Desktop or a Chromium browser (Chrome/Edge). In other browsers use Backup &amp; restore to move data manually.</p>'}
+          </div>` : `
           <div class="sync-setup">
             <div class="row-between" style="gap:10px;flex-wrap:wrap">
               <div>
@@ -537,7 +567,7 @@ export async function renderSettings(view, ctx) {
               <a class="btn btn-sm" href="${escapeHtml(provider.consoleUrl)}" target="_blank" rel="noopener noreferrer">${icon('external-link', 13)} Provider console</a>
             </div>
             <p class="hint" style="margin:0">${hasCredentials ? 'OAuth app credentials are saved on this device. Click the provider or Connect to sign in.' : 'No OAuth app credentials saved yet. Click the provider or Connect to add them once, then continue to sign in.'}${config.clientId ? ` Redirect URI: <code>${escapeHtml(config.redirectUri || defaultRedirectUri())}</code>` : ''}</p>
-          </div>
+          </div>`}
         </div>
         <div class="card card-pad" style="margin-top:16px">
           <h3 style="font-size:13px;margin-bottom:6px">Merge preferences</h3>
@@ -820,9 +850,41 @@ export async function renderSettings(view, ctx) {
       settingsState.syncUnsub?.();
       settingsState.syncUnsub = onSyncStatus(() => rerender());
 
+      const startFolderConnect = async () => {
+        if (!isFolderSyncSupported()) {
+          toast('Folder Sync needs Taskio Desktop or a Chromium browser (Chrome/Edge). In other browsers use Backup & restore to move data manually.', { type: 'info', duration: 6000 });
+          rerender();
+          return;
+        }
+        try {
+          toast('Choose a folder to use for Taskio sync…', { type: 'info', duration: 2200 });
+          const result = await chooseFolderSyncFolder();
+          if (!result || result.canceled) return;
+          if (!result.ok) {
+            toast(result.message || 'Could not choose that folder.', { type: 'error' });
+            return;
+          }
+          toast('Folder Sync connected. Syncing your Taskio folder now…', { type: 'success', duration: 3500 });
+          rerender();
+          try {
+            const report = await syncNow();
+            toast(`Synced with Folder Sync — ${Number(report.added) || 0} added, ${Number(report.updated) || 0} updated${Number(report.conflicts) ? `, ${Number(report.conflicts)} conflict${Number(report.conflicts) === 1 ? '' : 's'} resolved` : ''}.`, { type: 'success' });
+          } catch (error) {
+            toastError(error, 'Sync failed. Local data is unchanged.');
+          }
+          rerender();
+        } catch (error) {
+          toastError(error, 'Could not connect Folder Sync.');
+        }
+      };
+
       const startProviderLogin = async (providerId) => {
         const provider = SYNC_PROVIDERS[providerId];
         if (!provider) return;
+        if (provider.kind === 'folder') {
+          await startFolderConnect();
+          return;
+        }
         const config = getProviderConfig(providerId) || {};
         const hasCredentials = Boolean(config.clientId && (!provider.secretOptional || config.clientSecret));
         if (!hasCredentials) {
@@ -855,7 +917,7 @@ export async function renderSettings(view, ctx) {
             const current = getSyncState();
             const activeId = current.providerId || settingsState.syncProvider;
             if (!activeId || !isProviderConnected(activeId)) {
-              toast('Sign in to a cloud provider to enable Online Mode.', { type: 'info' });
+              toast('Connect a sync provider to enable Online Mode.', { type: 'info' });
               startProviderLogin(settingsState.syncProvider || activeId || 'google-drive');
               return;
             }

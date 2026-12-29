@@ -986,7 +986,7 @@
           <article class="feature-card">
             <div class="feature-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 0 0 .4-9A6.5 6.5 0 0 0 5.4 11.5 4 4 0 0 0 6 19h11.5Z"/><path d="M12 12v5M9.5 14.5 12 12l2.5 2.5"/></svg></div>
             <h3>Optional Cloud Sync</h3>
-            <p>Offline Mode is the default. Click a provider to sign in with your own Google Drive, Microsoft OneDrive or Dropbox app using official OAuth; Taskio automatically creates a dedicated Taskio folder, uses the online copy as primary and falls back to the local database offline — with pending changes, merge on reconnect and conflict handling.</p>
+            <p>Offline Mode is the default. Click a provider to sign in with your own Google Drive, Microsoft OneDrive or Dropbox app using official OAuth; Taskio refreshes access tokens automatically, retries once after a provider 401, creates a dedicated Taskio folder, uses the online copy as primary and falls back to the local database offline. A fourth Folder Sync option lets you pick any folder already synced by your cloud drive or Syncthing — no sign-in, works offline.</p>
             <span class="tag">Off by default</span>
           </article>
         </div>

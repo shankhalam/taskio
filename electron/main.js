@@ -25,6 +25,8 @@ const ALLOWED_STORES = new Set([
 
 let mainWindow = null;
 let database = null;
+let folderSyncPath = '';
+let folderSyncLoaded = false;
 
 /* -------------------------------------------------------------------------- */
 /* Protocol                                                                    */
@@ -614,6 +616,135 @@ function registerOAuthHandler() {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Folder Sync (no OAuth)                                                      */
+/* -------------------------------------------------------------------------- */
+
+function folderSyncConfigPath() {
+  return path.join(app.getPath('userData'), 'folder-sync.json');
+}
+
+function loadFolderSyncPath() {
+  if (folderSyncLoaded) return folderSyncPath;
+  folderSyncLoaded = true;
+  try {
+    const data = JSON.parse(fs.readFileSync(folderSyncConfigPath(), 'utf8'));
+    if (data && typeof data.path === 'string' && path.isAbsolute(data.path)) folderSyncPath = data.path;
+  } catch { /* first run or no saved folder */ }
+  return folderSyncPath;
+}
+
+async function persistFolderSyncPath() {
+  const configFile = folderSyncConfigPath();
+  try {
+    if (!folderSyncPath) {
+      await fs.promises.rm(configFile, { force: true });
+      return;
+    }
+    await fs.promises.mkdir(path.dirname(configFile), { recursive: true });
+    await fs.promises.writeFile(configFile, JSON.stringify({ path: folderSyncPath }), 'utf8');
+  } catch (error) {
+    console.warn('Could not save the Folder Sync preference', error);
+  }
+}
+
+function assertMainWindowSender(event) {
+  if (!mainWindow || event.sender !== mainWindow.webContents) {
+    throw new Error('Folder Sync is only available from the main Taskio window.');
+  }
+}
+
+async function readFolderSyncRoot() {
+  const root = loadFolderSyncPath();
+  if (!root) return { error: 'Choose a sync folder in Settings → Cloud sync first.' };
+  try {
+    const stat = await fs.promises.stat(root);
+    if (!stat.isDirectory()) return { error: 'The selected sync folder is not available. Choose it again in Settings → Cloud sync.' };
+  } catch (error) {
+    if (error.code === 'ENOENT') return { error: 'The selected sync folder could not be found. Choose it again in Settings → Cloud sync.' };
+    return { error: error.message || 'Could not access the selected sync folder.' };
+  }
+  return { root };
+}
+
+function registerFolderSyncHandlers() {
+  ipcMain.handle('taskio:folderSync:status', async (event) => {
+    assertMainWindowSender(event);
+    const current = loadFolderSyncPath();
+    return { ok: true, path: current, name: current ? path.basename(current) : '' };
+  });
+
+  ipcMain.handle('taskio:folderSync:choose', async (event) => {
+    assertMainWindowSender(event);
+    const current = loadFolderSyncPath();
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose a folder for Taskio sync',
+      buttonLabel: 'Use this folder',
+      defaultPath: current && fs.existsSync(current) ? current : app.getPath('documents'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths?.length) return { ok: false, canceled: true };
+    const selected = path.resolve(result.filePaths[0]);
+    try {
+      const stat = await fs.promises.stat(selected);
+      if (!stat.isDirectory()) return { ok: false, message: 'The selected path is not a folder.' };
+    } catch (error) {
+      return { ok: false, message: error.message || 'Could not read that folder.' };
+    }
+    folderSyncPath = selected;
+    folderSyncLoaded = true;
+    await persistFolderSyncPath();
+    return { ok: true, path: selected, name: path.basename(selected) };
+  });
+
+  ipcMain.handle('taskio:folderSync:pull', async (event) => {
+    assertMainWindowSender(event);
+    const access = await readFolderSyncRoot();
+    if (access.error) return { ok: false, message: access.error };
+    const file = path.join(access.root, 'Taskio', 'taskio-sync.json');
+    try {
+      const text = await fs.promises.readFile(file, 'utf8');
+      return { ok: true, text };
+    } catch (error) {
+      if (error.code === 'ENOENT') return { ok: true, text: null };
+      return { ok: false, message: `Could not read the Taskio sync file (${error.message}).` };
+    }
+  });
+
+  ipcMain.handle('taskio:folderSync:push', async (event, text) => {
+    assertMainWindowSender(event);
+    if (typeof text !== 'string' || !text) return { ok: false, message: 'Invalid sync data.' };
+    const access = await readFolderSyncRoot();
+    if (access.error) return { ok: false, message: access.error };
+    const directory = path.join(access.root, 'Taskio');
+    const file = path.join(directory, 'taskio-sync.json');
+    const temp = `${file}.tmp-${process.pid}-${Date.now().toString(36)}`;
+    try {
+      await fs.promises.mkdir(directory, { recursive: true });
+      await fs.promises.writeFile(temp, text, 'utf8');
+      try {
+        await fs.promises.rename(temp, file);
+      } catch (renameError) {
+        if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(renameError.code)) throw renameError;
+        await fs.promises.rm(file, { force: true });
+        await fs.promises.rename(temp, file);
+      }
+      return { ok: true };
+    } catch (error) {
+      try { await fs.promises.rm(temp, { force: true }); } catch { /* ignore */ }
+      return { ok: false, message: `Could not write the Taskio sync file (${error.message}).` };
+    }
+  });
+
+  ipcMain.handle('taskio:folderSync:forget', async (event) => {
+    assertMainWindowSender(event);
+    folderSyncPath = '';
+    folderSyncLoaded = true;
+    await persistFolderSyncPath();
+    return { ok: true };
+  });
+}
+
+/* -------------------------------------------------------------------------- */
 /* SQLite                                                                      */
 /* -------------------------------------------------------------------------- */
 
@@ -889,6 +1020,7 @@ if (!gotLock) {
     registerDatabaseHandlers();
     registerNewsHandlers();
     registerOAuthHandler();
+    registerFolderSyncHandlers();
     buildMenu();
     createWindow();
 

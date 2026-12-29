@@ -34,4 +34,11 @@ contextBridge.exposeInMainWorld('taskioDesktop', {
   oauth: {
     start: (payload) => ipcRenderer.invoke('taskio:oauth:start', payload),
   },
+  folderSync: {
+    status: () => ipcRenderer.invoke('taskio:folderSync:status'),
+    choose: () => ipcRenderer.invoke('taskio:folderSync:choose'),
+    pull: () => ipcRenderer.invoke('taskio:folderSync:pull'),
+    push: (text) => ipcRenderer.invoke('taskio:folderSync:push', text),
+    forget: () => ipcRenderer.invoke('taskio:folderSync:forget'),
+  },
 });

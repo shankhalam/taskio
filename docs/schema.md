@@ -217,8 +217,8 @@ Keys and defaults:
 | `newsCountry` / `newsLanguage` | `IN` / `en` | Newspaper edition. |
 | `newsLayout` | `grid` | `grid`, `cards` or `list`. |
 | `syncMode` | `offline` | `offline` (default) or `online`. |
-| `syncProvider` | `""` | Active provider id (`google-drive`, `onedrive`, `dropbox`). |
-| `syncConfigs` | `{}` | Per-provider non-secret OAuth config (`clientId`, `redirectUri`); secrets live in `localStorage`. |
+| `syncProvider` | `""` | Active provider id (`google-drive`, `onedrive`, `dropbox`, `folder`). |
+| `syncConfigs` | `{}` | Per-provider local config: OAuth `clientId`/`redirectUri`, or Folder Sync `{ connected, folderName, folderPath? }`; OAuth secrets live in `localStorage`. Never synced. |
 | `translateEndpoint` / `translateApiKey` | `""` | Optional LibreTranslate-compatible endpoint; never synced. |
 
 ## IndexedDB

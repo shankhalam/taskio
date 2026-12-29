@@ -64,6 +64,7 @@ const { printTemplates } = await import('../app/js/modules/prints.js');
 const { parseYouTubeId, CURATED_STATIONS, renderMusic } = await import('../app/js/modules/music.js');
 const { buildQrPayload } = await import('../app/js/modules/qr.js');
 const { store } = await import('../app/js/core/store.js');
+const { db } = await import('../app/js/core/db.js');
 
 after(() => {
   sync.stopSyncForTests?.();
@@ -1120,6 +1121,9 @@ test('sync providers each create a dedicated Taskio folder and online mode falls
   assert.equal(sync.SYNC_PROVIDERS['google-drive'].secretOptional, true, 'Google web OAuth clients can supply a client secret');
   assert.equal(sync.SYNC_PROVIDERS.onedrive.secretOptional, false);
   assert.equal(sync.SYNC_PROVIDERS.dropbox.secretOptional, false);
+  assert.equal(sync.SYNC_PROVIDERS.folder.kind, 'folder');
+  assert.equal(sync.isFolderProvider('folder'), true);
+  assert.equal(sync.isFolderProvider('dropbox'), false);
 
   const originalSettings = store.settings;
   const navDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -1135,6 +1139,300 @@ test('sync providers each create a dedicated Taskio folder and online mode falls
     store.settings = originalSettings;
     if (navDescriptor) Object.defineProperty(globalThis, 'navigator', navDescriptor);
     else delete globalThis.navigator;
+  }
+});
+
+test('Dropbox token refresh runs before expiry and preserves or rotates refresh tokens', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSettings = store.settings;
+  const calls = [];
+  try {
+    memoryStorage.clear();
+    store.settings = {
+      ...store.settings,
+      syncConfigs: { ...(store.settings.syncConfigs || {}), dropbox: { clientId: 'app-key', redirectUri: sync.DESKTOP_REDIRECT_URI } },
+    };
+    sync.saveStoredToken('dropbox', {
+      accessToken: 'old-token',
+      refreshToken: 'refresh-old',
+      expiresAt: Date.now() + 60_000, // inside the 5-minute proactive refresh window
+      connectedAt: '2026-01-01T00:00:00.000Z',
+    });
+    globalThis.fetch = async (url, options) => {
+      calls.push({ url: String(url), options });
+      return { ok: true, status: 200, json: async () => ({ access_token: 'new-token', expires_in: 14400, token_type: 'bearer' }) };
+    };
+    const token = await sync.ensureAccessToken('dropbox');
+    assert.equal(token, 'new-token');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, sync.SYNC_PROVIDERS.dropbox.tokenUrl);
+    const form = new URLSearchParams(calls[0].options.body);
+    assert.equal(form.get('grant_type'), 'refresh_token');
+    assert.equal(form.get('refresh_token'), 'refresh-old');
+    assert.equal(form.get('client_id'), 'app-key');
+    assert.equal(form.get('client_secret'), null);
+    const stored = sync.getStoredToken('dropbox');
+    assert.equal(stored.accessToken, 'new-token');
+    assert.equal(stored.refreshToken, 'refresh-old', 'missing rotated refresh token keeps the existing one');
+    assert.equal(stored.connectedAt, '2026-01-01T00:00:00.000Z');
+    assert.ok(stored.expiresAt > Date.now() + 3 * 3600_000);
+
+    // A rotated refresh token returned by the provider replaces the old one.
+    sync.saveStoredToken('dropbox', { accessToken: 'old-token', refreshToken: 'refresh-old', expiresAt: Date.now() - 1000 });
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ access_token: 'rotated-access', refresh_token: 'refresh-new', expires_in: 14400 }),
+    });
+    assert.equal(await sync.refreshAccessToken('dropbox'), 'rotated-access');
+    assert.equal(sync.getStoredToken('dropbox').refreshToken, 'refresh-new');
+  } finally {
+    globalThis.fetch = originalFetch;
+    store.settings = originalSettings;
+    memoryStorage.clear();
+  }
+});
+
+test('token refresh failures give a clear Reconnect action for revoked sessions', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSettings = store.settings;
+  try {
+    memoryStorage.clear();
+    store.settings = {
+      ...store.settings,
+      syncConfigs: { ...(store.settings.syncConfigs || {}), dropbox: { clientId: 'app-key' } },
+    };
+    sync.saveStoredToken('dropbox', { accessToken: 'old-token', refreshToken: 'revoked-refresh', expiresAt: Date.now() - 1000 });
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: 'invalid_grant', error_description: 'refresh token is invalid or revoked' }),
+    });
+    await assert.rejects(() => sync.ensureAccessToken('dropbox'), (error) => {
+      assert.equal(error.code, 'invalid_grant');
+      assert.equal(error.status, 400);
+      assert.equal(error.needsReconnect, true);
+      assert.match(error.message, /Dropbox could not refresh the saved session/i);
+      assert.match(error.message, /Click Reconnect Dropbox/i);
+      assert.match(error.message, /invalid or revoked/i);
+      return true;
+    });
+
+    sync.clearStoredToken('dropbox');
+    sync.saveStoredToken('dropbox', { accessToken: '', refreshToken: '', expiresAt: null });
+    await assert.rejects(() => sync.ensureAccessToken('dropbox'), /Your Dropbox session has expired.*Reconnect Dropbox/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+    store.settings = originalSettings;
+    memoryStorage.clear();
+  }
+});
+
+test('syncNow forces a refresh and retries once when Dropbox rejects an access token with 401', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSaveSettings = store.saveSettings;
+  const originalSettings = store.settings;
+  const originalCache = store.cache;
+  const originalReload = store.reload;
+  const originalGetAll = db.getAll;
+  const originalPutMany = db.putMany;
+  const originalRemoveMany = db.removeMany;
+  const calls = [];
+  let uploaded = null;
+  try {
+    memoryStorage.clear();
+    sync.clearPending();
+    sync.stopSyncForTests();
+    store.settings = {
+      ...store.settings,
+      syncMode: 'online',
+      syncProvider: 'dropbox',
+      syncAuto: false,
+      syncConflict: 'newest',
+      syncTombstones: {},
+      syncLastError: '',
+      syncDeviceId: 'device-test',
+      syncConfigs: { dropbox: { clientId: 'app-key' } },
+    };
+    store.cache = {};
+    store.saveSettings = async (patch) => { store.settings = { ...store.settings, ...patch }; return store.settings; };
+    store.reload = async () => {};
+    db.getAll = async () => [];
+    db.putMany = async () => {};
+    db.removeMany = async () => {};
+    sync.saveStoredToken('dropbox', {
+      accessToken: 'stale-access',
+      refreshToken: 'refresh-keep',
+      expiresAt: Date.now() + 3600_000, // looks valid, so only the 401 retry refreshes it
+      connectedAt: '2026-01-01T00:00:00.000Z',
+    });
+    globalThis.fetch = async (url, options = {}) => {
+      const target = String(url);
+      calls.push({ target, options });
+      if (target === sync.SYNC_PROVIDERS.dropbox.tokenUrl) {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'fresh-access', expires_in: 14400, token_type: 'bearer' }) };
+      }
+      if (target.includes('/2/files/download')) {
+        if (options.headers?.Authorization === 'Bearer stale-access') {
+          return {
+            ok: false,
+            status: 401,
+            text: async () => JSON.stringify({ error_summary: 'expired_access_token/', error: { '.tag': 'expired_access_token' } }),
+          };
+        }
+        assert.equal(options.headers?.Authorization, 'Bearer fresh-access');
+        return {
+          ok: false,
+          status: 409,
+          json: async () => ({ error_summary: 'path/not_found/', error: { '.tag': 'path', path: { '.tag': 'not_found' } } }),
+        };
+      }
+      if (target.includes('/2/files/create_folder_v2')) {
+        return { ok: false, status: 409, json: async () => ({ error_summary: 'path/conflict/folder/' }) };
+      }
+      if (target.includes('/2/files/upload')) {
+        uploaded = options.body;
+        return { ok: true, status: 200, json: async () => ({ name: 'taskio-sync.json' }) };
+      }
+      throw new Error(`unexpected sync request: ${target}`);
+    };
+
+    const report = await sync.syncNow();
+    assert.equal(report.pushed, true);
+    const downloadCalls = calls.filter((call) => call.target.includes('/2/files/download'));
+    assert.equal(downloadCalls.filter((call) => call.options.headers?.Authorization === 'Bearer stale-access').length, 1);
+    assert.equal(downloadCalls.filter((call) => call.options.headers?.Authorization === 'Bearer fresh-access').length, 2, 'current and legacy download probes should use the refreshed token');
+    const refreshCalls = calls.filter((call) => call.target === sync.SYNC_PROVIDERS.dropbox.tokenUrl);
+    assert.equal(refreshCalls.length, 1);
+    assert.equal(new URLSearchParams(refreshCalls[0].options.body).get('grant_type'), 'refresh_token');
+    assert.ok(uploaded && JSON.parse(uploaded).format === 'taskio-cloud-sync');
+    const stored = sync.getStoredToken('dropbox');
+    assert.equal(stored.accessToken, 'fresh-access');
+    assert.equal(stored.refreshToken, 'refresh-keep', 'refresh token is preserved when Dropbox does not rotate it');
+    assert.equal(store.setting('syncLastError'), '');
+    assert.equal(sync.getSyncState().pending, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    store.saveSettings = originalSaveSettings;
+    store.settings = originalSettings;
+    store.cache = originalCache;
+    store.reload = originalReload;
+    db.getAll = originalGetAll;
+    db.putMany = originalPutMany;
+    db.removeMany = originalRemoveMany;
+    sync.clearPending();
+    memoryStorage.clear();
+  }
+});
+
+test('Folder Sync connects a desktop folder, syncs offline, merges remote data and disconnects cleanly', async () => {
+  const previousDesktop = window.taskioDesktop;
+  const originalSaveSettings = store.saveSettings;
+  const originalSettings = store.settings;
+  const originalCache = store.cache;
+  const originalReload = store.reload;
+  const originalGetAll = db.getAll;
+  const originalPutMany = db.putMany;
+  const originalRemoveMany = db.removeMany;
+  const navDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const files = new Map();
+  const putCalls = [];
+  let forgetCount = 0;
+  try {
+    memoryStorage.clear();
+    sync.clearPending();
+    sync.stopSyncForTests();
+    window.taskioDesktop = {
+      isDesktop: true,
+      folderSync: {
+        choose: async () => ({ ok: true, path: '/home/user/Google Drive', name: 'Google Drive' }),
+        pull: async () => ({ ok: true, text: files.get('Taskio/taskio-sync.json') ?? null }),
+        push: async (text) => { files.set('Taskio/taskio-sync.json', text); return { ok: true }; },
+        forget: async () => { forgetCount += 1; return { ok: true }; },
+      },
+    };
+    assert.equal(sync.isFolderSyncSupported(), true);
+    store.settings = {
+      ...store.settings,
+      syncMode: 'offline',
+      syncProvider: '',
+      syncAuto: false,
+      syncConflict: 'newest',
+      syncTombstones: {},
+      syncLastError: '',
+      syncConfigs: {},
+    };
+    store.cache = {};
+    store.saveSettings = async (patch) => { store.settings = { ...store.settings, ...patch }; return store.settings; };
+    store.reload = async () => {};
+    db.getAll = async () => [];
+    db.putMany = async (name, rows) => { putCalls.push({ name, rows }); };
+    db.removeMany = async () => {};
+
+    const result = await sync.chooseFolderSyncFolder();
+    assert.equal(result.ok, true);
+    assert.equal(result.folderName, 'Google Drive');
+    assert.equal(store.setting('syncProvider'), 'folder');
+    assert.equal(store.setting('syncMode'), 'online');
+    assert.equal(sync.isProviderConnected('folder'), true);
+    assert.equal(sync.getSyncState().folderName, 'Google Drive');
+
+    // A snapshot already in the folder is pulled and merged even while offline.
+    files.set('Taskio/taskio-sync.json', JSON.stringify({
+      format: 'taskio-cloud-sync',
+      version: 1,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      deviceId: 'other-device',
+      data: { notes: [{ id: 'remote-note', title: 'From folder', updatedAt: '2026-01-01T00:00:00.000Z' }] },
+      deleted: {},
+    }));
+    Object.defineProperty(globalThis, 'navigator', { value: { onLine: false, language: 'en' }, configurable: true });
+    const report = await sync.syncNow();
+    assert.equal(report.pushed, true);
+    assert.equal(report.added, 1, 'remote folder data is merged locally');
+    const savedNotes = putCalls.find((entry) => entry.name === 'notes');
+    assert.ok(savedNotes && savedNotes.rows.some((row) => row.id === 'remote-note'));
+    const snapshot = JSON.parse(files.get('Taskio/taskio-sync.json'));
+    assert.equal(snapshot.format, 'taskio-cloud-sync');
+    assert.equal(snapshot.data.notes[0].id, 'remote-note');
+    assert.equal(store.setting('syncLastError'), '');
+    assert.equal(sync.getSyncState().localFallback, false, 'Folder Sync works without network connectivity');
+
+    const disconnected = await sync.disconnectProvider();
+    assert.equal(disconnected, 'folder');
+    assert.equal(forgetCount, 1);
+    assert.equal(store.setting('syncProvider'), '');
+    assert.equal(store.setting('syncMode'), 'offline');
+    assert.equal(sync.isProviderConnected('folder'), false);
+    assert.equal(files.has('Taskio/taskio-sync.json'), true, 'disconnecting leaves the folder snapshot untouched');
+  } finally {
+    if (navDescriptor) Object.defineProperty(globalThis, 'navigator', navDescriptor);
+    else delete globalThis.navigator;
+    if (previousDesktop === undefined) delete window.taskioDesktop;
+    else window.taskioDesktop = previousDesktop;
+    store.saveSettings = originalSaveSettings;
+    store.settings = originalSettings;
+    store.cache = originalCache;
+    store.reload = originalReload;
+    db.getAll = originalGetAll;
+    db.putMany = originalPutMany;
+    db.removeMany = originalRemoveMany;
+    sync.clearPending();
+    memoryStorage.clear();
+  }
+});
+
+test('Folder Sync reports a clear message when no folder picker is available', async () => {
+  const previousDesktop = window.taskioDesktop;
+  const previousPicker = window.showDirectoryPicker;
+  try {
+    delete window.taskioDesktop;
+    delete window.showDirectoryPicker;
+    assert.equal(sync.isFolderSyncSupported(), false);
+    await assert.rejects(() => sync.chooseFolderSyncFolder(), /Taskio Desktop or a Chromium browser \(Chrome\/Edge\)/i);
+  } finally {
+    if (previousDesktop !== undefined) window.taskioDesktop = previousDesktop;
+    if (previousPicker !== undefined) window.showDirectoryPicker = previousPicker;
   }
 });
 
@@ -1332,6 +1630,17 @@ test('desktop shell supplies a YouTube HTTPS referrer and a locked-down article 
   assert.match(main, /event\.sender !== mainWindow\.webContents/);
   assert.match(preload, /oauth:\s*\{/);
   assert.match(preload, /taskio:oauth:start/);
+  assert.match(main, /taskio:folderSync:choose/);
+  assert.match(main, /taskio:folderSync:pull/);
+  assert.match(main, /taskio:folderSync:push/);
+  assert.match(main, /taskio:folderSync:forget/);
+  assert.match(main, /showOpenDialog/);
+  assert.match(main, /assertMainWindowSender/);
+  assert.match(main, /'Taskio', 'taskio-sync\.json'/);
+  assert.match(preload, /folderSync:\s*\{/);
+  assert.match(preload, /taskio:folderSync:choose/);
+  assert.match(preload, /taskio:folderSync:pull/);
+  assert.match(preload, /taskio:folderSync:push/);
   const css = fs.readFileSync(path.join(ROOT, 'app', 'css', 'modules.css'), 'utf8');
   assert.match(css, /\.yt-frame[^{]*\{[^}]*width:\s*2px/);
   assert.match(css, /\.yt-frame[^{]*\{[^}]*height:\s*2px/);

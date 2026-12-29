@@ -438,8 +438,8 @@ test('the full Taskio app boots and every module renders without errors', { time
     assert.equal(document.querySelector('[data-sync-action="now"]').disabled, true, 'manual sync is disabled while offline');
     assert.deepEqual(
       [...document.querySelectorAll('[data-sync-provider]')].map((button) => button.dataset.syncProvider),
-      ['google-drive', 'onedrive', 'dropbox'],
-      'all three optional sync providers should be offered'
+      ['google-drive', 'onedrive', 'dropbox', 'folder'],
+      'all optional sync providers including Folder Sync should be offered'
     );
     document.querySelector('[data-sync-mode="online"]').click();
     await sleep(150);
@@ -458,10 +458,20 @@ test('the full Taskio app boots and every module renders without errors', { time
     const onedriveModal = document.querySelector('.modal');
     assert.ok(onedriveModal && /Connect Microsoft OneDrive/i.test(onedriveModal.textContent), 'clicking a provider should open its sign-in setup');
     assert.equal(onedriveModal.querySelector('#sync-setup-secret').disabled, true, 'OneDrive should not require a client secret');
-
-    // Sidebar collapse persists and collapsed tools expose tooltips.
     onedriveModal.querySelector('[data-close]').click();
     await sleep(80);
+
+    document.querySelector('[data-sync-provider="folder"]').click();
+    await sleep(100);
+    const folderPanel = document.querySelector('[data-sync-action="connect"]')?.closest('.sync-setup');
+    assert.ok(folderPanel, 'Folder Sync should render its setup panel without an OAuth dialog');
+    assert.match(folderPanel.textContent, /No OAuth, client ID, secret or redirect URI is needed/i);
+    assert.match(folderPanel.textContent, /Taskio\/.*taskio-sync\.json/i);
+    assert.equal(folderPanel.querySelector('[data-sync-action="connect"]').disabled, true, 'Folder Sync should explain when the browser lacks a folder picker');
+    assert.match(folderPanel.textContent, /Taskio Desktop or a Chromium browser \(Chrome\/Edge\)/i);
+    assert.equal(document.querySelector('[data-sync-action="edit-setup"]'), null, 'Folder Sync should not ask for OAuth app credentials');
+
+    // Sidebar collapse persists and collapsed tools expose tooltips.
     const sidebarToggle = document.querySelector('.sidebar-collapse');
     assert.ok(sidebarToggle, 'sidebar collapse button should exist');
     sidebarToggle.click();

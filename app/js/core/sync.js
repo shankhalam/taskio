@@ -10,6 +10,7 @@
      • Google Drive  — appDataFolder (drive.appdata scope)
      • Microsoft OneDrive — App Folder (Files.ReadWrite.AppFolder)
      • Dropbox — App Folder (files.content.read / files.content.write)
+     • Folder Sync — any local folder you already sync (no OAuth/sign-in)
 
    Local changes are tracked while offline and merged on the next sync using
    stable record IDs, updatedAt timestamps, per-record tombstones and an
@@ -88,6 +89,17 @@ export const SYNC_PROVIDERS = {
     secretOptional: false,
     setupHint: 'Create a Dropbox app with App folder access and copy the App key. In the app’s Settings → OAuth 2 section, add the exact redirect URI below and turn on Allow public clients (this also enables PKCE). Under Permissions, make sure files.content.read and files.content.write are enabled. No app secret is required.',
   },
+  folder: {
+    id: 'folder',
+    label: 'Folder Sync',
+    icon: 'folder',
+    kind: 'folder',
+    dataFolder: 'Taskio/ inside the folder you choose (for example your Google Drive, Dropbox or OneDrive desktop folder)',
+    pkce: false,
+    requiresSecret: false,
+    secretOptional: false,
+    setupHint: 'Choose a folder already synced by Google Drive, Dropbox, OneDrive, Syncthing, Nextcloud, iCloud Drive or a shared drive. Taskio writes Taskio/taskio-sync.json inside it. No sign-in, OAuth app or API setup is needed.',
+  },
 };
 
 export const SYNC_STRATEGIES = [
@@ -100,6 +112,12 @@ const CLIENT_SECRET_PREFIX = 'taskio:sync-secret:';
 const PENDING_KEY = 'taskio:sync-pending';
 const PENDING_FLOW_KEY = 'taskio:sync-oauth-flow';
 const OAUTH_ERROR_KEY = 'taskio:sync-oauth-error';
+// Refresh shortly before expiry so a long pull/push does not start with a
+// token that expires mid-request (Dropbox access tokens last ~4 hours).
+const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
+const RECONNECT_ERROR_CODES = new Set([
+  'invalid_grant', 'invalid_client', 'invalid_token', 'expired_access_token', 'unauthorized',
+]);
 let localRevision = 0;
 
 /* -------------------------------------------------------------------------- */
@@ -172,7 +190,15 @@ export function clearStoredToken(providerId) {
   try { localStorage.removeItem(getTokenKey(providerId)); } catch { /* ignore */ }
 }
 
+export function isFolderProvider(providerId) {
+  return SYNC_PROVIDERS[providerId]?.kind === 'folder';
+}
+
 export function isProviderConnected(providerId) {
+  if (isFolderProvider(providerId)) {
+    const config = getProviderConfig(providerId);
+    return Boolean(config?.connected && (config.folderPath || config.folderName));
+  }
   const token = getStoredToken(providerId);
   return Boolean(token && (token.accessToken || token.refreshToken));
 }
@@ -329,8 +355,13 @@ async function tokenRequest(providerId, form) {
   let payload = null;
   try { payload = await response.json(); } catch { /* handled below */ }
   if (!response.ok) {
-    const detail = payload?.error_description || payload?.error || `HTTP ${response.status}`;
-    throw new Error(`The provider rejected the token request: ${detail}`);
+    const code = String(payload?.error || '');
+    const detail = payload?.error_description || code || `HTTP ${response.status}`;
+    const error = new Error(`The provider rejected the token request: ${detail}`);
+    error.code = code;
+    error.detail = detail;
+    error.status = response.status;
+    throw error;
   }
   return payload;
 }
@@ -445,30 +476,55 @@ export function consumeOAuthError() {
   }
 }
 
-export async function ensureAccessToken(providerId) {
+export async function ensureAccessToken(providerId, { forceRefresh = false } = {}) {
   const provider = SYNC_PROVIDERS[providerId];
   if (!provider) throw new Error('Choose a cloud provider.');
+  if (isFolderProvider(providerId)) throw new Error('Folder Sync does not use a cloud access token.');
   const token = getStoredToken(providerId);
   if (!token) throw new Error('Connect a cloud provider first.');
-  if (token.accessToken && (!token.expiresAt || token.expiresAt > Date.now() + 45_000)) return token.accessToken;
-  if (!token.refreshToken) throw new Error('Your session has expired. Disconnect and reconnect the provider.');
+  const expiresSoon = token.expiresAt ? Number(token.expiresAt) <= Date.now() + TOKEN_REFRESH_SKEW_MS : false;
+  if (!forceRefresh && token.accessToken && (!token.expiresAt || !expiresSoon)) return token.accessToken;
+  if (!token.refreshToken) {
+    throw new Error(`Your ${provider.label} session has expired. Click Reconnect ${provider.label} in Settings → Cloud sync.`);
+  }
   const config = getProviderConfig(providerId);
-  if (!config.clientId) throw new Error('The OAuth client ID is missing from Settings. Reconnect the provider.');
+  if (!config.clientId) {
+    throw new Error(`The ${provider.label} OAuth client ID is missing from Settings. Click Reconnect ${provider.label} or add its app credentials again.`);
+  }
   const form = {
     grant_type: 'refresh_token',
     refresh_token: token.refreshToken,
     client_id: config.clientId,
   };
   if (providerId === 'google-drive' && config.clientSecret) form.client_secret = config.clientSecret;
-  if (providerId === 'google-drive' || providerId === 'dropbox') form.client_id = config.clientId;
-  const payload = await tokenRequest(providerId, form);
-  if (!payload.access_token) throw new Error('The provider did not refresh the session.');
+  let payload;
+  try {
+    payload = await tokenRequest(providerId, form);
+  } catch (error) {
+    const code = String(error?.code || '').toLowerCase();
+    if (RECONNECT_ERROR_CODES.has(code) || Number(error?.status) === 401) {
+      const wrapped = new Error(
+        `${provider.label} could not refresh the saved session (${error.detail || error.message}). Click Reconnect ${provider.label} in Settings → Cloud sync.`,
+      );
+      wrapped.code = error.code;
+      wrapped.status = error.status;
+      wrapped.needsReconnect = true;
+      throw wrapped;
+    }
+    throw error;
+  }
+  if (!payload.access_token) throw new Error(`${provider.label} did not return a new access token when refreshing the session.`);
   const next = saveStoredToken(providerId, {
     ...tokenPayloadToStore(payload),
     refreshToken: payload.refresh_token || token.refreshToken,
-    connectedAt: token.connectedAt,
+    connectedAt: token.connectedAt || new Date().toISOString(),
   });
   return next.accessToken;
+}
+
+/** Force a refresh-token exchange (used when a provider returns HTTP 401). */
+export function refreshAccessToken(providerId) {
+  return ensureAccessToken(providerId, { forceRefresh: true });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -509,11 +565,18 @@ async function responseErrorDetail(response) {
   return `HTTP ${response.status}`;
 }
 
+async function providerHttpError(label, response, trailing = '') {
+  const detail = await responseErrorDetail(response);
+  const error = new Error(`${label} (${detail})${trailing}`);
+  error.status = response.status;
+  return error;
+}
+
 async function googleEnsureFolder(accessToken) {
   const query = encodeURIComponent(`name='${SYNC_FOLDER_NAME}' and mimeType='${GOOGLE_FOLDER_MIME}' and 'appDataFolder' in parents and trashed=false`);
   const url = `${GOOGLE_API}?spaces=appDataFolder&q=${query}&fields=${encodeURIComponent('files(id,name)')}&pageSize=10`;
   const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  if (!response.ok) throw new Error(`Google Drive folder lookup failed (${await responseErrorDetail(response)}).`);
+  if (!response.ok) throw await providerHttpError('Google Drive folder lookup failed', response, '.');
   const payload = await response.json();
   if (payload.files?.[0]?.id) return payload.files[0].id;
   const create = await fetch(GOOGLE_API, {
@@ -521,7 +584,7 @@ async function googleEnsureFolder(accessToken) {
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: SYNC_FOLDER_NAME, mimeType: GOOGLE_FOLDER_MIME, parents: ['appDataFolder'] }),
   });
-  if (!create.ok) throw new Error(`Google Drive could not create the ${SYNC_FOLDER_NAME} folder (${await responseErrorDetail(create)}).`);
+  if (!create.ok) throw await providerHttpError(`Google Drive could not create the ${SYNC_FOLDER_NAME} folder`, create, '.');
   const meta = await create.json();
   if (!meta.id) throw new Error('Google Drive did not return the new folder ID.');
   return meta.id;
@@ -531,7 +594,7 @@ async function googleFindFileId(accessToken, parentClause) {
   const q = `name='${SYNC_FILE_NAME}' and ${parentClause} and trashed=false`;
   const url = `${GOOGLE_API}?spaces=appDataFolder&q=${encodeURIComponent(q)}&fields=${encodeURIComponent('files(id,name,modifiedTime)')}&pageSize=10`;
   const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  if (!response.ok) throw new Error(`Google Drive request failed (${await responseErrorDetail(response)}).`);
+  if (!response.ok) throw await providerHttpError('Google Drive request failed', response, '.');
   const payload = await response.json();
   return payload.files?.[0]?.id || '';
 }
@@ -541,7 +604,7 @@ async function googleDownload(accessToken, fileId) {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Google Drive download failed (${await responseErrorDetail(response)}).`);
+  if (!response.ok) throw await providerHttpError('Google Drive download failed', response, '.');
   return response.text();
 }
 
@@ -552,7 +615,7 @@ async function googleUpload(accessToken, fileId, body, folderId) {
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: SYNC_FILE_NAME, parents: [folderId || 'appDataFolder'] }),
     });
-    if (!metaResponse.ok) throw new Error(`Google Drive could not create the sync file (${await responseErrorDetail(metaResponse)}).`);
+    if (!metaResponse.ok) throw await providerHttpError('Google Drive could not create the sync file', metaResponse, '.');
     const meta = await metaResponse.json();
     fileId = meta.id;
   }
@@ -561,21 +624,21 @@ async function googleUpload(accessToken, fileId, body, folderId) {
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body,
   });
-  if (!upload.ok) throw new Error(`Google Drive upload failed (${await responseErrorDetail(upload)}).`);
+  if (!upload.ok) throw await providerHttpError('Google Drive upload failed', upload, '.');
   return { fileId, folderId };
 }
 
 async function onedriveEnsureFolder(accessToken) {
   const probe = await fetch(ONEDRIVE_FOLDER_URL, { headers: { Authorization: `Bearer ${accessToken}` } });
   if (probe.ok) return;
-  if (probe.status !== 404) throw new Error(`OneDrive folder lookup failed (${await responseErrorDetail(probe)}).`);
+  if (probe.status !== 404) throw await providerHttpError('OneDrive folder lookup failed', probe, '.');
   const create = await fetch(`${ONEDRIVE_APPROOT}/children`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: SYNC_FOLDER_NAME, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
   });
   if (create.ok || create.status === 409) return;
-  throw new Error(`OneDrive could not create the ${SYNC_FOLDER_NAME} folder (${await responseErrorDetail(create)}).`);
+  throw await providerHttpError(`OneDrive could not create the ${SYNC_FOLDER_NAME} folder`, create, '.');
 }
 
 async function dropboxEnsureFolder(accessToken) {
@@ -593,9 +656,11 @@ async function dropboxEnsureFolder(accessToken) {
     } catch { /* handled below */ }
     // Already exists: create_folder_v2 reports path/conflict/folder.
     if (summary.includes('conflict') && summary.includes('folder')) return;
-    throw new Error(`Dropbox could not create the ${SYNC_FOLDER_NAME} folder (HTTP 409${summary ? `: ${summary.replace(/\s+/g, ' ').slice(0, 200)}` : ''}).`);
+    const error = new Error(`Dropbox could not create the ${SYNC_FOLDER_NAME} folder (HTTP 409${summary ? `: ${summary.replace(/\s+/g, ' ').slice(0, 200)}` : ''}).`);
+    error.status = 409;
+    throw error;
   }
-  throw new Error(`Dropbox could not create the ${SYNC_FOLDER_NAME} folder (${await responseErrorDetail(response)}).`);
+  throw await providerHttpError(`Dropbox could not create the ${SYNC_FOLDER_NAME} folder`, response, '.');
 }
 
 async function dropboxDownload(accessToken, path) {
@@ -613,10 +678,229 @@ async function dropboxDownload(accessToken, path) {
     const pathTag = payload?.error?.path?.['.tag'] || '';
     const errorTag = payload?.error?.['.tag'] || '';
     if (summary.includes('not_found') || pathTag === 'not_found' || errorTag === 'not_found') return { missing: true };
-    throw new Error(`Dropbox download failed (HTTP 409${summary ? `: ${summary.replace(/\s+/g, ' ').slice(0, 200)}` : ''}).`);
+    const error = new Error(`Dropbox download failed (HTTP 409${summary ? `: ${summary.replace(/\s+/g, ' ').slice(0, 200)}` : ''}).`);
+    error.status = 409;
+    throw error;
   }
-  if (!response.ok) throw new Error(`Dropbox download failed (${await responseErrorDetail(response)}).`);
+  if (!response.ok) throw await providerHttpError('Dropbox download failed', response, '.');
   return { missing: false, text: await response.text() };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Folder Sync driver (desktop IPC or File System Access API)                  */
+/* -------------------------------------------------------------------------- */
+
+const FOLDER_CONFIG_ID = 'folder';
+const FOLDER_HANDLE_DB = 'taskio-folder-sync';
+const FOLDER_HANDLE_STORE = 'handles';
+const FOLDER_HANDLE_KEY = 'folder';
+
+function desktopFolderBridge() {
+  if (typeof window === 'undefined') return null;
+  return window.taskioDesktop?.folderSync || null;
+}
+
+export function isFolderSyncSupported() {
+  const bridge = desktopFolderBridge();
+  if (bridge?.choose && bridge?.pull && bridge?.push) return true;
+  return typeof window !== 'undefined'
+    && typeof window.showDirectoryPicker === 'function'
+    && typeof indexedDB !== 'undefined';
+}
+
+function openFolderHandleDB() {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(new Error('Browser folder storage is not available.'));
+  }
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(FOLDER_HANDLE_DB, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(FOLDER_HANDLE_STORE)) {
+        request.result.createObjectStore(FOLDER_HANDLE_STORE);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Could not open browser folder storage.'));
+  });
+}
+
+async function saveFolderHandle(handle) {
+  const database = await openFolderHandleDB();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(FOLDER_HANDLE_STORE, 'readwrite');
+      transaction.objectStore(FOLDER_HANDLE_STORE).put(handle, FOLDER_HANDLE_KEY);
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('Could not save folder permission.'));
+      transaction.onabort = () => reject(transaction.error || new Error('Could not save folder permission.'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function loadFolderHandle() {
+  const database = await openFolderHandleDB();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(FOLDER_HANDLE_STORE, 'readonly');
+      const request = transaction.objectStore(FOLDER_HANDLE_STORE).get(FOLDER_HANDLE_KEY);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error || new Error('Could not read folder permission.'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function clearFolderHandle() {
+  if (typeof indexedDB === 'undefined') return;
+  const database = await openFolderHandleDB();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(FOLDER_HANDLE_STORE, 'readwrite');
+      transaction.objectStore(FOLDER_HANDLE_STORE).delete(FOLDER_HANDLE_KEY);
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('Could not clear folder permission.'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function saveFolderSyncConfig(config) {
+  const configs = { ...(store.setting('syncConfigs') || {}) };
+  if (config) configs[FOLDER_CONFIG_ID] = config;
+  else delete configs[FOLDER_CONFIG_ID];
+  await store.saveSettings({ syncConfigs: configs });
+}
+
+function folderApiErrorMessage(error, action) {
+  if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError') {
+    return 'Folder permission was not granted. Click Change folder in Settings → Cloud sync to allow access again.';
+  }
+  if (error?.name === 'NotFoundError') {
+    return 'The selected sync folder could not be found. Choose the folder again in Settings → Cloud sync.';
+  }
+  return error?.message || `Folder Sync could not ${action} the sync file.`;
+}
+
+async function requireWebFolderHandle() {
+  if (typeof window === 'undefined' || typeof window.showDirectoryPicker !== 'function') {
+    throw new Error('Folder Sync needs Taskio Desktop or a Chromium browser (Chrome/Edge). In other browsers use Backup & restore to move data manually.');
+  }
+  const handle = await loadFolderHandle();
+  if (!handle) {
+    throw new Error('The sync folder is not connected in this browser. Choose the folder again in Settings → Cloud sync.');
+  }
+  if (handle.queryPermission) {
+    let permission = await handle.queryPermission({ mode: 'readwrite' });
+    if (permission !== 'granted' && handle.requestPermission) {
+      try { permission = await handle.requestPermission({ mode: 'readwrite' }); } catch { permission = 'denied'; }
+    }
+    if (permission !== 'granted') {
+      throw new Error('Folder permission was not granted. Choose the folder again in Settings → Cloud sync.');
+    }
+  }
+  return handle;
+}
+
+export async function chooseFolderSyncFolder() {
+  const bridge = desktopFolderBridge();
+  try {
+    if (bridge?.choose && bridge?.pull && bridge?.push) {
+      const result = await bridge.choose();
+      if (result?.canceled) return { ok: false, canceled: true, providerId: FOLDER_CONFIG_ID, message: '' };
+      if (!result || result.ok === false) throw new Error(result?.message || 'Could not select that folder.');
+      const folderPath = String(result.path || '');
+      const folderName = String(result.name || folderPath.split(/[\\/]/).filter(Boolean).pop() || 'Selected folder');
+      await saveFolderSyncConfig({ connected: true, folderPath, folderName });
+      await store.saveSettings({
+        syncProvider: FOLDER_CONFIG_ID,
+        syncMode: 'online',
+        syncConnectedAt: new Date().toISOString(),
+        syncLastError: '',
+      });
+      emitStatus();
+      return { ok: true, connected: true, providerId: FOLDER_CONFIG_ID, folderPath, folderName };
+    }
+    if (typeof window === 'undefined' || typeof window.showDirectoryPicker !== 'function') {
+      throw new Error('Folder Sync is available in Taskio Desktop or a Chromium browser (Chrome/Edge). In other browsers use Backup & restore to move data manually.');
+    }
+    const handle = await window.showDirectoryPicker({ id: 'taskio-sync', mode: 'readwrite' });
+    let permission = 'granted';
+    if (handle.queryPermission) permission = await handle.queryPermission({ mode: 'readwrite' });
+    if (permission !== 'granted' && handle.requestPermission) permission = await handle.requestPermission({ mode: 'readwrite' });
+    if (permission !== 'granted') throw new Error('Folder write permission was not granted.');
+    await saveFolderHandle(handle);
+    const folderName = String(handle.name || 'Selected folder');
+    await saveFolderSyncConfig({ connected: true, folderName });
+    await store.saveSettings({
+      syncProvider: FOLDER_CONFIG_ID,
+      syncMode: 'online',
+      syncConnectedAt: new Date().toISOString(),
+      syncLastError: '',
+    });
+    emitStatus();
+    return { ok: true, connected: true, providerId: FOLDER_CONFIG_ID, folderName };
+  } catch (error) {
+    if (error?.name === 'AbortError') return { ok: false, canceled: true, providerId: FOLDER_CONFIG_ID, message: '' };
+    throw error;
+  }
+}
+
+async function folderPull() {
+  const bridge = desktopFolderBridge();
+  if (bridge?.pull) {
+    const result = await bridge.pull();
+    if (!result || result.ok === false) throw new Error(result?.message || 'Folder Sync could not read the sync file.');
+    return result.text ? { text: result.text, meta: {} } : { text: null, meta: {} };
+  }
+  const handle = await requireWebFolderHandle();
+  try {
+    const directory = await handle.getDirectoryHandle(SYNC_FOLDER_NAME);
+    const fileHandle = await directory.getFileHandle(SYNC_FILE_NAME);
+    const file = await fileHandle.getFile();
+    return { text: await file.text(), meta: {} };
+  } catch (error) {
+    if (error?.name === 'NotFoundError') return { text: null, meta: {} };
+    throw new Error(folderApiErrorMessage(error, 'read'));
+  }
+}
+
+async function folderPush(text) {
+  const bridge = desktopFolderBridge();
+  if (bridge?.push) {
+    const result = await bridge.push(text);
+    if (!result || result.ok === false) throw new Error(result?.message || 'Folder Sync could not write the sync file.');
+    return {};
+  }
+  const handle = await requireWebFolderHandle();
+  try {
+    const directory = await handle.getDirectoryHandle(SYNC_FOLDER_NAME, { create: true });
+    const fileHandle = await directory.getFileHandle(SYNC_FILE_NAME, { create: true });
+    const writable = await fileHandle.createWritable();
+    try {
+      await writable.write(text);
+      await writable.close();
+    } catch (error) {
+      try { await writable.abort(); } catch { /* ignore */ }
+      throw error;
+    }
+    return {};
+  } catch (error) {
+    throw new Error(folderApiErrorMessage(error, 'write'));
+  }
+}
+
+async function forgetFolderSync() {
+  const bridge = desktopFolderBridge();
+  if (bridge?.forget) {
+    try { await bridge.forget(); } catch { /* ignore */ }
+  } else {
+    try { await clearFolderHandle(); } catch { /* ignore */ }
+  }
+  await saveFolderSyncConfig(null);
 }
 
 const adapters = {
@@ -656,13 +940,13 @@ const adapters = {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (response.ok) return { text: await response.text(), meta: { folderReady: true } };
-      if (response.status !== 404) throw new Error(`OneDrive download failed (${await responseErrorDetail(response)}).`);
+      if (response.status !== 404) throw await providerHttpError('OneDrive download failed', response, '.');
       // Fall back to a pre-folder snapshot at the app folder root.
       const legacy = await fetch(`${ONEDRIVE_LEGACY_FILE}:/content`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (legacy.ok) return { text: await legacy.text(), meta: { legacy: true } };
-      if (legacy.status !== 404) throw new Error(`OneDrive download failed (${await responseErrorDetail(legacy)}).`);
+      if (legacy.status !== 404) throw await providerHttpError('OneDrive download failed', legacy, '.');
       return { text: null, meta: {} };
     },
     async push(accessToken, text) {
@@ -672,7 +956,7 @@ const adapters = {
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         body: text,
       });
-      if (!response.ok) throw new Error(`OneDrive upload failed (${await responseErrorDetail(response)}).`);
+      if (!response.ok) throw await providerHttpError('OneDrive upload failed', response, '.');
       return { folderReady: true };
     },
   },
@@ -698,8 +982,16 @@ const adapters = {
         },
         body: text,
       });
-      if (!response.ok) throw new Error(`Dropbox upload failed (${await responseErrorDetail(response)}).`);
+      if (!response.ok) throw await providerHttpError('Dropbox upload failed', response, '.');
       return {};
+    },
+  },
+  folder: {
+    async pull() {
+      return folderPull();
+    },
+    async push(_token, text) {
+      return folderPush(text);
     },
   },
 };
@@ -980,8 +1272,12 @@ export function onSyncStatus(handler) {
 export function getSyncState() {
   const providerId = store.setting('syncProvider') || '';
   const pending = readPending();
+  const mode = store.setting('syncMode') || 'offline';
+  const online = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  const requiresNetwork = providerId ? !isFolderProvider(providerId) : true;
+  const folderConfig = providerId === FOLDER_CONFIG_ID ? getProviderConfig(FOLDER_CONFIG_ID) : {};
   return {
-    mode: store.setting('syncMode') || 'offline',
+    mode,
     providerId,
     connected: providerId ? isProviderConnected(providerId) : false,
     auto: store.setting('syncAuto') !== false,
@@ -993,10 +1289,12 @@ export function getSyncState() {
     lastResult: store.setting('syncLastResult') || null,
     lastError: store.setting('syncLastError') || '',
     running: Boolean(runningSync),
-    online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+    online,
+    requiresNetwork,
     folder: SYNC_FOLDER_NAME,
-    localFallback: (store.setting('syncMode') || 'offline') === 'online'
-      && (typeof navigator !== 'undefined' ? navigator.onLine === false : false),
+    folderName: folderConfig?.folderName || '',
+    folderPath: folderConfig?.folderPath || '',
+    localFallback: mode === 'online' && requiresNetwork && !online,
   };
 }
 
@@ -1080,7 +1378,8 @@ function installLocalTracking() {
 export function scheduleAutoSync(delay = 2500) {
   clearTimeout(autoTimer);
   const state = getSyncState();
-  if (state.mode !== 'online' || !state.auto || !state.connected || !state.online) return;
+  if (state.mode !== 'online' || !state.auto || !state.connected) return;
+  if (state.requiresNetwork && !state.online) return;
   autoTimer = setTimeout(() => { syncNow().catch(() => {}); }, delay);
 }
 
@@ -1099,9 +1398,10 @@ export async function syncNow({ providerId } = {}) {
     throw new Error('Choose and connect a cloud provider first.');
   }
   if (!isProviderConnected(activeProvider)) {
-    throw new Error('Connect your cloud provider before syncing.');
+    throw new Error(isFolderProvider(activeProvider) ? 'Choose a sync folder before syncing.' : 'Connect your cloud provider before syncing.');
   }
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  const requiresNetwork = !isFolderProvider(activeProvider);
+  if (requiresNetwork && typeof navigator !== 'undefined' && navigator.onLine === false) {
     emitStatus({ lastError: 'You are offline. Using the local database; changes are queued and will sync when you reconnect.' });
     throw new Error('You are offline. Using the local database; changes are queued and will sync when you reconnect.');
   }
@@ -1110,9 +1410,22 @@ export async function syncNow({ providerId } = {}) {
     emitStatus({ running: true, lastError: '' });
     try {
       await flushTombstones();
-      const accessToken = await ensureAccessToken(activeProvider);
       const adapter = adapters[activeProvider];
-      const remoteResult = await adapter.pull(accessToken, {});
+      if (!adapter) throw new Error('This sync provider is not available.');
+      const runAdapter = async (method, ...args) => {
+        if (!requiresNetwork) return adapter[method]('', ...args);
+        let accessToken = await ensureAccessToken(activeProvider);
+        try {
+          return await adapter[method](accessToken, ...args);
+        } catch (error) {
+          if (Number(error?.status) !== 401) throw error;
+          // The provider rejected the access token (for example Dropbox's
+          // 4-hour expiry): refresh once with the refresh token and retry.
+          accessToken = await ensureAccessToken(activeProvider, { forceRefresh: true });
+          return adapter[method](accessToken, ...args);
+        }
+      };
+      const remoteResult = await runAdapter('pull', {});
       let remoteSnapshot = null;
       if (remoteResult.text) {
         try {
@@ -1141,7 +1454,7 @@ export async function syncNow({ providerId } = {}) {
       const needPush = !remoteSnapshot || stableJson(merged.data) !== stableJson(remoteSnapshot.data)
         || stableJson(merged.deleted) !== stableJson(remoteSnapshot.deleted);
       let newMeta = remoteResult.meta || {};
-      if (needPush) newMeta = await adapter.push(accessToken, mergedText, newMeta);
+      if (needPush) newMeta = await runAdapter('push', mergedText, newMeta);
 
       // If the user edited data while this sync was in flight, keep those local
       // edits untouched, leave them queued, and merge them on the next pass.
@@ -1198,6 +1511,7 @@ export async function connectProviderAfterOAuth(providerId) {
 export async function disconnectProvider(providerId) {
   const active = providerId || store.setting('syncProvider');
   if (active) {
+    if (isFolderProvider(active)) await forgetFolderSync();
     clearStoredToken(active);
     saveStoredClientSecret(active, '');
   }
